@@ -353,11 +353,10 @@ const SCHEMA = {
     { k: 'tgl_masuk', l: 'Tanggal masuk kerja', t: 'date' },
     { k: 'hp', l: 'No. HP', t: 'tel' },
     { k: 'status', l: 'Status', t: 'select', opt: ['Aktif', 'Nonaktif'], def: 'Aktif' } ] },
-  restock: { title: 'Restock Kit', fields: [
+  restock: { title: 'Restock RKCK', fields: [
     { k: 'tanggal', l: 'Tanggal restock', t: 'date', req: 1, def: today },
     { k: 'jumlah', l: 'Jumlah paket RKCK (Repair Kit + Cleaning Kit)', t: 'number', req: 1 },
-    { k: 'petugas', l: 'Karyawan yang restock', t: 'emp', req: 1 },
-    { k: 'ket', l: 'Keterangan (supplier, lokasi, dll.)', t: 'textarea' } ] },
+    { k: 'petugas', l: 'Karyawan yang restock', t: 'emp', req: 1 } ] },
   izin: { title: 'Izin / Tidak Masuk', fields: [
     { k: 'karyawan_id', l: 'Karyawan', t: 'emp', req: 1 },
     { k: 'jenis', l: 'Jenis', t: 'select', opt: JENIS_IZIN, req: 1 },
@@ -541,7 +540,7 @@ const VIEWS = {
     render() {
       const list = db.karyawan.slice().sort(byName);
       app.innerHTML = `<div class="toolbar">
-          <input class="grow" type="search" placeholder="Cari nama / keterangan…" value="${esc(state.q.restock)}" oninput="state.q.restock=this.value;VIEWS.restock.list()">
+          <input class="grow" type="search" placeholder="Cari nama karyawan…" value="${esc(state.q.restock)}" oninput="state.q.restock=this.value;VIEWS.restock.list()">
           <select onchange="state.f.empR=this.value;VIEWS.restock.list()"><option value="">Semua karyawan</option>${list.map(k => `<option value="${k.id}" ${k.id === state.f.empR ? 'selected' : ''}>${esc(k.nama)}</option>`).join('')}</select>
           <input type="month" value="${state.f.bulanR}" title="Filter bulan (kosongkan = semua)" onchange="state.f.bulanR=this.value;VIEWS.restock.list()">
           <button class="btn" onclick="VIEWS.restock.csv()">Export CSV</button>
@@ -557,7 +556,7 @@ const VIEWS = {
       return db.restock.filter(r =>
         (!state.f.empR || r.petugas === state.f.empR) &&
         (!state.f.bulanR || (r.tanggal || '').startsWith(state.f.bulanR)) &&
-        (!q || [r.ket, r.petugas ? empName(r.petugas) : ''].join(' ').toLowerCase().includes(q))
+        (!q || [r.petugas ? empName(r.petugas) : '', emp(r.petugas)?.jabatan || ''].join(' ').toLowerCase().includes(q))
       ).sort((a, b) => (b.tanggal || '').localeCompare(a.tanggal || ''));
     },
     list() {
@@ -580,14 +579,14 @@ const VIEWS = {
       $('#rekap').innerHTML = `<h3>Rekap per karyawan · ${periode}</h3>` + (rr.length ? `<table><thead><tr><th>Karyawan</th><th>Jabatan</th><th class="num">Restock</th><th class="num">Total paket RKCK</th></tr></thead>
         <tbody>${rr.map(([id, x]) => { const e = emp(id === '-' ? null : id); return `<tr><td>${e ? esc(e.nama) : '(tanpa nama / dihapus)'}</td><td>${esc(e?.jabatan || '-')}</td><td class="num">${x.count}x</td><td class="num"><b>${fmtNum(x.total)}</b></td></tr>`; }).join('')}</tbody></table>` : '<div class="muted">Tidak ada data.</div>');
 
-      $('#list').innerHTML = rows.length ? `<h3>Riwayat restock</h3><table><thead><tr><th>Tanggal</th><th>Karyawan</th><th class="num">Paket RKCK</th><th>Keterangan</th><th></th></tr></thead>
+      $('#list').innerHTML = rows.length ? `<h3>Riwayat restock</h3><table><thead><tr><th>Tanggal</th><th>Karyawan</th><th class="num">Paket RKCK</th><th></th></tr></thead>
         <tbody>${rows.map(r => `<tr><td>${fmtDate(r.tanggal)}</td><td>${r.petugas ? esc(empName(r.petugas)) : '-'}</td><td class="num"><b>${fmtNum(r.jumlah)}</b></td>
-          <td>${esc(r.ket || '-')}</td><td class="act">${actions('restock', r.id)}</td></tr>`).join('')}</tbody></table>
+          <td class="act">${actions('restock', r.id)}</td></tr>`).join('')}</tbody></table>
         <p class="muted foot">${rows.length} catatan ditampilkan</p>` : empty(db.restock.length ? 'Tidak ada yang cocok dengan filter.' : 'Belum ada catatan restock. Klik “+ Catat restock”.');
     },
     csv() {
-      downloadCSV(`restock-rkck-${today()}.csv`, ['Tanggal', 'Karyawan', 'Jabatan', 'Paket RKCK', 'Keterangan'],
-        this.rows().map(r => [r.tanggal, r.petugas ? empName(r.petugas) : '', emp(r.petugas)?.jabatan || '', r.jumlah, r.ket]));
+      downloadCSV(`restock-rkck-${today()}.csv`, ['Tanggal', 'Karyawan', 'Jabatan', 'Paket RKCK'],
+        this.rows().map(r => [r.tanggal, r.petugas ? empName(r.petugas) : '', emp(r.petugas)?.jabatan || '', r.jumlah]));
     }
   },
 
