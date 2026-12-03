@@ -196,6 +196,8 @@ function clampDays(i, from, to) {
   return a > b ? 0 : days(a, b);
 }
 const izinValid = i => i.status !== 'Ditolak';
+const hasCol = c => db.karyawan.some(k => c in k);
+const promoted = () => db.karyawan.filter(k => k.tgl_mechanic).sort((a, b) => b.tgl_mechanic.localeCompare(a.tgl_mechanic));
 const isTrainee = k => JABATAN_TRAINEE.test(k.jabatan || '') && k.status !== 'Nonaktif';
 function rkck(id) {
   const t = { total: 0, count: 0, last: null };
@@ -352,7 +354,8 @@ const SCHEMA = {
     { k: 'jabatan', l: 'Jabatan', t: 'select', opt: JABATAN, req: 1 },
     { k: 'tgl_masuk', l: 'Tanggal masuk kerja', t: 'date' },
     { k: 'hp', l: 'No. HP', t: 'tel' },
-    { k: 'status', l: 'Status', t: 'select', opt: ['Aktif', 'Nonaktif'], def: 'Aktif' } ] },
+    { k: 'status', l: 'Status', t: 'select', opt: ['Aktif', 'Nonaktif'], def: 'Aktif' },
+    { k: 'tgl_mechanic', l: 'Tanggal naik Mechanic (terisi otomatis)', t: 'date', col: 1 } ] },
   restock: { title: 'Restock RKCK', fields: [
     { k: 'tanggal', l: 'Tanggal restock', t: 'date', req: 1, def: today },
     { k: 'jumlah', l: 'Jumlah paket RKCK (Repair Kit + Cleaning Kit)', t: 'number', req: 1 },
@@ -374,7 +377,7 @@ function openForm(type, id) {
   const sc = SCHEMA[type];
   const rec = id ? db[type].find(r => r.id === id) : null;
   if ((type === 'izin' || type === 'restock') && !db.karyawan.length) { alert('Tambahkan data karyawan dulu.'); return; }
-  const body = sc.fields.map(f => {
+  const body = sc.fields.filter(f => !f.col || hasCol(f.k)).map(f => {
     const v = rec ? (rec[f.k] ?? '') : ((typeof f.def === 'function' ? f.def() : f.def) ?? '');
     const req = f.req ? 'required' : '';
     let input;
@@ -419,7 +422,7 @@ function openForm(type, id) {
       const before = emp(saved.petugas)?.jabatan;
       dlg.close(); await refresh(false);
       const k = emp(saved.petugas);
-      if (k && before !== k.jabatan) toast(`🎉 ${k.nama} mencapai ${fmtNum(TARGET_RKCK)} RKCK dan otomatis naik jadi ${k.jabatan}!`);
+      if (k && before !== k.jabatan) celebrate(k);
       else toast('Tersimpan');
       return;
     }
@@ -443,12 +446,25 @@ async function del(type, id) {
   toast('Dihapus');
 }
 
+function celebrate(k) {
+  const t = rkck(k.id);
+  dlg.oncancel = null;
+  dlg.innerHTML = `<div style="text-align:center;padding:28px 24px">
+    <div style="font-size:54px;line-height:1">🎉</div>
+    <h2 style="margin:14px 0 6px;color:var(--pri-2);font-size:22px">${esc(k.nama)} naik jadi ${esc(k.jabatan)}!</h2>
+    <p class="muted" style="margin:0 0 4px">Total restock <b style="color:var(--text)">${fmtNum(t.total)} RKCK</b> (target ${fmtNum(TARGET_RKCK)})</p>
+    <p class="muted" style="margin:0 0 20px">Tanggal naik: <b style="color:var(--text)">${fmtDate(k.tgl_mechanic || t.last || today())}</b></p>
+    <button class="btn pri" onclick="dlg.close()">Mantap 👍</button></div>`;
+  dlg.showModal();
+}
+
 async function promote(id) {
   const k = emp(id); if (!k) return;
   if (!confirm(`Naikkan ${k.nama} dari "${k.jabatan}" menjadi "${JABATAN_NAIK}"?`)) return;
-  const { data, error } = await sb.from('karyawan').update({ jabatan: JABATAN_NAIK }).eq('id', id).select().single();
+  const upd = { jabatan: JABATAN_NAIK }; if (hasCol('tgl_mechanic')) upd.tgl_mechanic = today();
+  const { data, error } = await sb.from('karyawan').update(upd).eq('id', id).select().single();
   if (error) { alert('Gagal: ' + error.message); return; }
-  Object.assign(k, data); VIEWS[state.tab].render(); toast(`${k.nama} sekarang ${JABATAN_NAIK} 🎉`);
+  Object.assign(k, data); VIEWS[state.tab].render(); celebrate(k);
 }
 
 /* ---------- Tampilan ---------- */
@@ -489,7 +505,7 @@ const VIEWS = {
         ${isEmpty ? `<div class="card" style="margin-bottom:12px">Belum ada data. Mulai dengan menambahkan karyawan di menu <b>Karyawan</b>.</div>` : ''}
         <div class="grid">
           <div class="card stat"><div class="label">Karyawan aktif</div><div class="val">${fmtNum(aktif.length)}</div><div class="sub">dari ${fmtNum(db.karyawan.length)} total</div></div>
-          <div class="card stat" style="cursor:pointer" onclick="show('trainee')"><div class="label">Trainee eligible naik ${esc(JABATAN_NAIK)}</div><div class="val">${trainees.filter(k => rkck(k.id).total >= TARGET_RKCK).length} <span style="font-size:15px;font-weight:500">/ ${trainees.length}</span></div><div class="sub">target ${fmtNum(TARGET_RKCK)} paket RKCK · lihat progres →</div></div>
+          <div class="card stat" style="cursor:pointer" onclick="show('trainee')"><div class="label">Naik ke ${esc(JABATAN_NAIK)} bulan ini</div><div class="val">${promoted().filter(k => k.tgl_mechanic.startsWith(m)).length}</div><div class="sub">${trainees.length} trainee masih proses · lihat progres →</div></div>
           <div class="card stat"><div class="label">Restock RKCK</div><div class="val">${fmtNum(sumMonth(m))}</div><div class="sub">paket · ${fmtMonth(m)}</div></div>
           <div class="card stat"><div class="label">Attendance (izin/sakit)</div><div class="val">${fmtNum(hariM)} <span style="font-size:15px;font-weight:500">hari</span></div><div class="sub">${izinM.length} pengajuan · ${fmtMonth(m)}</div></div>
         </div>
@@ -602,12 +618,12 @@ const VIEWS = {
   trainee: {
     render() {
       const list = db.karyawan.filter(isTrainee).map(k => ({ k, t: rkck(k.id) })).sort((a, b) => b.t.total - a.t.total);
-      const eligible = list.filter(x => x.t.total >= TARGET_RKCK);
+      const naik = promoted();
       app.innerHTML = `
         <div class="grid" style="margin-bottom:12px">
           <div class="card stat"><div class="label">Trainee aktif</div><div class="val">${list.length}</div><div class="sub">jabatan Trainee</div></div>
-          <div class="card stat"><div class="label">Sudah eligible naik ${esc(JABATAN_NAIK)}</div><div class="val" style="color:var(--ok)">${eligible.length}</div><div class="sub">naik otomatis saat mencapai ${fmtNum(TARGET_RKCK)} RKCK</div></div>
-          <div class="card stat"><div class="label">Belum mencapai target</div><div class="val">${list.length - eligible.length}</div><div class="sub">masih proses</div></div>
+          <div class="card stat"><div class="label">Sudah naik ke ${esc(JABATAN_NAIK)}</div><div class="val" style="color:var(--ok)">${naik.length}</div><div class="sub">naik otomatis saat mencapai ${fmtNum(TARGET_RKCK)} RKCK</div></div>
+          <div class="card stat"><div class="label">Hampir sampai (≥ 75%)</div><div class="val">${list.filter(x => x.t.total >= TARGET_RKCK * .75 && x.t.total < TARGET_RKCK).length}</div><div class="sub">kurang dari ${fmtNum(TARGET_RKCK / 4)} RKCK lagi</div></div>
         </div>
         <div class="card tbl">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
@@ -626,6 +642,12 @@ const VIEWS = {
               <td class="act">${ok ? `<button class="btn sm pri" onclick="promote('${k.id}')">Naikkan ke ${esc(JABATAN_NAIK)}</button>` : `<button class="btn sm" onclick="state.f.empR='${k.id}';state.f.bulanR='';show('restock')">Riwayat</button>`}</td>
             </tr>`; }).join('')}</tbody></table>`
           : empty('Belum ada trainee. Tambahkan karyawan dengan jabatan “Trainee”.')}
+        </div>
+        <div class="card tbl" style="margin-top:12px">
+          <h3>Sudah naik ke ${esc(JABATAN_NAIK)} (${naik.length})</h3>
+          ${naik.length ? `<table><thead><tr><th>Nama</th><th>Jabatan sekarang</th><th class="num">Total RKCK</th><th>Tanggal naik</th></tr></thead>
+          <tbody>${naik.map(k => `<tr><td><b>${esc(k.nama)}</b></td><td>${esc(k.jabatan)}</td><td class="num">${fmtNum(rkck(k.id).total)}</td><td><span class="badge ok">${fmtDate(k.tgl_mechanic)}</span></td></tr>`).join('')}</tbody></table>`
+          : `<div class="muted">${hasCol('tgl_mechanic') || !db.karyawan.length ? 'Belum ada trainee yang naik.' : 'Jalankan SQL terbaru di Supabase supaya tanggal naik tercatat.'}</div>`}
         </div>`;
     },
     csv() {
