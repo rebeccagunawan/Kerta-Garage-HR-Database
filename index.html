@@ -98,11 +98,11 @@ code{background:#2a2823;padding:1px 5px;border-radius:4px;font-size:13px}
     <img class="logo logo-big" alt="Kerta Garage">
     <div style="text-align:center"><h1 style="color:var(--pri-2)">Kerta Garage</h1>
     <div class="muted" style="font-size:14px;margin-top:4px">Masuk dengan akun yang sudah dibuatkan admin.</div></div>
-    <label>Email<input name="email" type="email" required autocomplete="username"></label>
+    <label>Username<input name="username" type="text" required autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
     <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
     <div class="err" id="loginErr"></div>
     <button class="btn pri" type="submit">Masuk</button>
-    <button class="link" type="button" onclick="forgotPassword()">Lupa password?</button>
+    <div class="muted" style="font-size:13px;text-align:center">Lupa password? Hubungi admin untuk di-reset.</div>
   </form>
 </div>
 
@@ -148,6 +148,12 @@ document.getElementById('favicon').href = LOGO;
    ========================================================= */
 const SUPABASE_URL = 'https://mncapgiyxlygzcternts.supabase.co';   // contoh: 'https://abcdxyz.supabase.co'
 const SUPABASE_KEY = 'sb_publishable_B_tU0unYbgW00fH0-Z1XFQ_-t_B9qeM';   // contoh: 'sb_publishable_...' atau 'eyJhbGciOi...'
+
+/* Login pakai username: "budi" otomatis jadi "budi@kerta.garage".
+   Di Supabase, buat user dengan email username@kerta.garage */
+const USERNAME_DOMAIN = 'kerta.garage';
+const toEmail = u => { u = String(u || '').trim().toLowerCase(); return u.includes('@') ? u : u + '@' + USERNAME_DOMAIN; };
+const toUsername = e => String(e || '').replace('@' + USERNAME_DOMAIN, '');
 
 /* ---------- Konstanta & util ---------- */
 const KITS = ['Repair Kit', 'Cleaning Kit'];
@@ -265,7 +271,7 @@ window.addEventListener('focus', () => { if (currentUser && !dlg.open && Date.no
 /* ---------- Login ---------- */
 function friendlyAuthError(e) {
   const m = (e && e.message) || String(e);
-  if (/invalid login credentials/i.test(m)) return 'Email atau password salah.';
+  if (/invalid login credentials/i.test(m)) return 'Username atau password salah.';
   if (/email not confirmed/i.test(m)) return 'Email belum dikonfirmasi.';
   if (/rate limit|too many/i.test(m)) return 'Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.';
   if (/should be at least|weak/i.test(m)) return 'Password terlalu lemah. Pakai minimal 8 karakter.';
@@ -277,7 +283,7 @@ $('#loginForm').onsubmit = async e => {
   e.preventDefault();
   const f = new FormData(e.target), btn = e.target.querySelector('button[type=submit]');
   $('#loginErr').textContent = ''; btn.disabled = true; btn.textContent = 'Memproses…';
-  const { error } = await sb.auth.signInWithPassword({ email: f.get('email').trim(), password: f.get('password') });
+  const { error } = await sb.auth.signInWithPassword({ email: toEmail(f.get('username')), password: f.get('password') });
   btn.disabled = false; btn.textContent = 'Masuk';
   if (error) $('#loginErr').textContent = friendlyAuthError(error);
 };
@@ -329,7 +335,7 @@ function handleSession(session) {
   }
   if (currentUser?.id === user.id) return; // token refresh, dll.
   currentUser = user;
-  $('#who').textContent = user.email;
+  $('#who').textContent = toUsername(user.email);
   screen('app');
   app.innerHTML = '<div class="empty">Memuat data…</div>';
   refresh(false);
