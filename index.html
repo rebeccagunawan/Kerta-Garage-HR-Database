@@ -124,7 +124,7 @@ code{background:#2a2823;padding:1px 5px;border-radius:4px;font-size:13px}
         <button data-tab="dashboard" class="active" onclick="show('dashboard')">Ringkasan</button>
         <button data-tab="karyawan" onclick="show('karyawan')">Karyawan</button>
         <button data-tab="restock" onclick="show('restock')">Restock RKCK</button>
-        <button data-tab="izin" onclick="show('izin')">Izin / Tidak Masuk</button>
+        <button data-tab="izin" onclick="show('izin')">Attendance</button>
         <button data-tab="trainee" onclick="show('trainee')">Progres Trainee</button>
       </nav>
     </div>
@@ -357,7 +357,7 @@ const SCHEMA = {
     { k: 'tanggal', l: 'Tanggal restock', t: 'date', req: 1, def: today },
     { k: 'jumlah', l: 'Jumlah paket RKCK (Repair Kit + Cleaning Kit)', t: 'number', req: 1 },
     { k: 'petugas', l: 'Karyawan yang restock', t: 'emp', req: 1 } ] },
-  izin: { title: 'Izin / Tidak Masuk', fields: [
+  izin: { title: 'Attendance', fields: [
     { k: 'karyawan_id', l: 'Karyawan', t: 'emp', req: 1 },
     { k: 'jenis', l: 'Jenis', t: 'select', opt: JENIS_IZIN, req: 1 },
     { k: 'mulai', l: 'Dari tanggal', t: 'date', req: 1, def: today },
@@ -491,7 +491,7 @@ const VIEWS = {
           <div class="card stat"><div class="label">Karyawan aktif</div><div class="val">${fmtNum(aktif.length)}</div><div class="sub">dari ${fmtNum(db.karyawan.length)} total</div></div>
           <div class="card stat" style="cursor:pointer" onclick="show('trainee')"><div class="label">Trainee eligible naik ${esc(JABATAN_NAIK)}</div><div class="val">${trainees.filter(k => rkck(k.id).total >= TARGET_RKCK).length} <span style="font-size:15px;font-weight:500">/ ${trainees.length}</span></div><div class="sub">target ${fmtNum(TARGET_RKCK)} paket RKCK · lihat progres →</div></div>
           <div class="card stat"><div class="label">Restock RKCK</div><div class="val">${fmtNum(sumMonth(m))}</div><div class="sub">paket · ${fmtMonth(m)}</div></div>
-          <div class="card stat"><div class="label">Izin / tidak masuk</div><div class="val">${fmtNum(hariM)} <span style="font-size:15px;font-weight:500">hari</span></div><div class="sub">${izinM.length} pengajuan · ${fmtMonth(m)}</div></div>
+          <div class="card stat"><div class="label">Attendance (izin/sakit)</div><div class="val">${fmtNum(hariM)} <span style="font-size:15px;font-weight:500">hari</span></div><div class="sub">${izinM.length} pengajuan · ${fmtMonth(m)}</div></div>
         </div>
         <div class="grid2">
           <div class="card"><h3>Tidak masuk hari ini (${absen.length})</h3>
