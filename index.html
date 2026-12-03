@@ -220,7 +220,7 @@ const empty = msg => `<div class="empty">${msg}</div>`;
 const actions = (type, id) => `<button class="btn sm" onclick="openForm('${type}','${id}')">Edit</button> <button class="btn sm danger" onclick="del('${type}','${id}')">Hapus</button>`;
 const izinBadge = s => `<span class="badge ${s === 'Disetujui' ? 'ok' : s === 'Ditolak' ? 'bad' : 'warn'}">${esc(s || 'Menunggu')}</span>`;
 
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2000); }
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), msg.length > 40 ? 5000 : 2000); }
 
 function download(name, content, type) {
   const a = document.createElement('a');
@@ -414,6 +414,15 @@ function openForm(type, id) {
     btn.disabled = false; btn.textContent = 'Simpan';
     if (error) { alert('Gagal menyimpan: ' + error.message); return; }
 
+    if (type === 'restock') {
+      // Database otomatis menaikkan Trainee jadi Mechanic kalau total RKCK ≥ target
+      const before = emp(saved.petugas)?.jabatan;
+      dlg.close(); await refresh(false);
+      const k = emp(saved.petugas);
+      if (k && before !== k.jabatan) toast(`🎉 ${k.nama} mencapai ${fmtNum(TARGET_RKCK)} RKCK dan otomatis naik jadi ${k.jabatan}!`);
+      else toast('Tersimpan');
+      return;
+    }
     const idx = db[type].findIndex(r => r.id === saved.id);
     if (idx >= 0) db[type][idx] = saved; else db[type].push(saved);
     dlg.close(); VIEWS[state.tab].render(); toast('Tersimpan');
@@ -597,7 +606,7 @@ const VIEWS = {
       app.innerHTML = `
         <div class="grid" style="margin-bottom:12px">
           <div class="card stat"><div class="label">Trainee aktif</div><div class="val">${list.length}</div><div class="sub">jabatan Trainee</div></div>
-          <div class="card stat"><div class="label">Sudah eligible naik ${esc(JABATAN_NAIK)}</div><div class="val" style="color:var(--ok)">${eligible.length}</div><div class="sub">restock ≥ ${fmtNum(TARGET_RKCK)} paket RKCK</div></div>
+          <div class="card stat"><div class="label">Sudah eligible naik ${esc(JABATAN_NAIK)}</div><div class="val" style="color:var(--ok)">${eligible.length}</div><div class="sub">naik otomatis saat mencapai ${fmtNum(TARGET_RKCK)} RKCK</div></div>
           <div class="card stat"><div class="label">Belum mencapai target</div><div class="val">${list.length - eligible.length}</div><div class="sub">masih proses</div></div>
         </div>
         <div class="card tbl">
