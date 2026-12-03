@@ -632,6 +632,67 @@ const VIEWS = {
       downloadCSV(`progres-trainee-${today()}.csv`, ['Nama', 'Jabatan', 'Jumlah restock', 'Total paket RKCK', 'Target', 'Progres (%)', 'Status'],
         db.karyawan.filter(isTrainee).map(k => { const t = rkck(k.id); return [k.nama, k.jabatan, t.count, t.total, TARGET_RKCK, pct(t.total), t.total >= TARGET_RKCK ? 'Eligible' : 'Belum']; }));
     }
+  },
+
+  izin: {
+    render() {
+      app.innerHTML = `<div class="toolbar">
+          <input class="grow" type="search" placeholder="Cari nama karyawan / alasan…" value="${esc(state.q.izin)}" oninput="state.q.izin=this.value;VIEWS.izin.list()">
+          <select onchange="state.f.jenis=this.value;VIEWS.izin.list()">${opts(JENIS_IZIN, state.f.jenis, 'Semua jenis')}</select>
+          <select onchange="state.f.statusI=this.value;VIEWS.izin.list()">${opts(STATUS_IZIN, state.f.statusI, 'Semua status')}</select>
+          <input type="month" value="${state.f.bulanI}" title="Filter bulan (kosongkan = semua)" onchange="state.f.bulanI=this.value;VIEWS.izin.list()">
+          <button class="btn" onclick="VIEWS.izin.csv()">Export CSV</button>
+          <button class="btn pri" onclick="openForm('izin')">+ Catat izin</button>
+        </div>
+        <div class="grid" id="sum" style="margin-bottom:12px"></div>
+        <div class="card tbl" id="list"></div>
+        <div class="card tbl" id="rekap" style="margin-top:12px"></div>`;
+      this.list();
+    },
+    range() { return state.f.bulanI ? monthRange(state.f.bulanI) : ['0000-01-01', '9999-12-31']; },
+    rows() {
+      const q = state.q.izin.toLowerCase(), [a, b] = this.range();
+      return db.izin.filter(i =>
+        clampDays(i, a, b) > 0 &&
+        (!state.f.jenis || i.jenis === state.f.jenis) &&
+        (!state.f.statusI || (i.status || 'Menunggu') === state.f.statusI) &&
+        (!q || [empName(i.karyawan_id), i.alasan].join(' ').toLowerCase().includes(q))
+      ).sort((x, y) => (y.mulai || '').localeCompare(x.mulai || ''));
+    },
+    list() {
+      const rows = this.rows(), [a, b] = this.range();
+      const periode = state.f.bulanI ? fmtMonth(state.f.bulanI) : 'semua waktu';
+      const valid = rows.filter(izinValid);
+      $('#sum').innerHTML = JENIS_IZIN.map(j => {
+        const rr = valid.filter(i => i.jenis === j);
+        return `<div class="card stat"><div class="label">${j}</div><div class="val">${rr.reduce((s, i) => s + clampDays(i, a, b), 0)} <span style="font-size:15px;font-weight:500">hari</span></div><div class="sub">${rr.length} pengajuan · ${periode}</div></div>`;
+      }).join('');
+
+      $('#list').innerHTML = rows.length ? `<table><thead><tr><th>Karyawan</th><th>Jenis</th><th>Tanggal</th><th class="num">Hari</th><th>Alasan</th><th>Status</th><th></th></tr></thead>
+        <tbody>${rows.map(i => `<tr>
+          <td><b>${esc(empName(i.karyawan_id))}</b><div class="muted" style="font-size:13px">${esc(emp(i.karyawan_id)?.jabatan || '')}</div></td>
+          <td><span class="badge">${esc(i.jenis)}</span></td>
+          <td style="white-space:nowrap">${fmtDate(i.mulai)}${i.selesai !== i.mulai ? ' – ' + fmtDate(i.selesai) : ''}</td>
+          <td class="num">${days(i.mulai, i.selesai)}</td><td>${esc(i.alasan || '-')}</td><td>${izinBadge(i.status)}</td>
+          <td class="act">${actions('izin', i.id)}</td></tr>`).join('')}</tbody></table>
+        <p class="muted foot">${rows.length} pengajuan ditampilkan</p>` : empty(db.izin.length ? 'Tidak ada izin pada periode/filter ini.' : 'Belum ada data izin. Klik “+ Catat izin”.');
+
+      const rek = {};
+      valid.forEach(i => {
+        const key = i.karyawan_id || '-';
+        const r = rek[key] ||= { total: 0 };
+        const d = clampDays(i, a, b);
+        r[i.jenis] = (r[i.jenis] || 0) + d; r.total += d;
+      });
+      const rr = Object.entries(rek).sort((x, y) => y[1].total - x[1].total);
+      $('#rekap').innerHTML = `<h3>Rekap per karyawan · ${periode}</h3>` + (rr.length ? `<table><thead><tr><th>Karyawan</th>${JENIS_IZIN.map(j => `<th class="num">${j}</th>`).join('')}<th class="num">Total hari</th></tr></thead>
+        <tbody>${rr.map(([id, r]) => `<tr><td>${esc(empName(id === '-' ? null : id))}</td>${JENIS_IZIN.map(j => `<td class="num">${r[j] || 0}</td>`).join('')}<td class="num"><b>${r.total}</b></td></tr>`).join('')}</tbody></table>
+        <p class="muted foot">Pengajuan berstatus Ditolak tidak dihitung.</p>` : '<div class="muted">Tidak ada data.</div>');
+    },
+    csv() {
+      downloadCSV(`izin-${state.f.bulanI || 'semua'}.csv`, ['Nama', 'Jabatan', 'Jenis', 'Dari', 'Sampai', 'Jumlah hari', 'Alasan', 'Status'],
+        this.rows().map(i => [empName(i.karyawan_id), emp(i.karyawan_id)?.jabatan || '', i.jenis, i.mulai, i.selesai, days(i.mulai, i.selesai), i.alasan, i.status || 'Menunggu']));
+    }
   }
 };
 
