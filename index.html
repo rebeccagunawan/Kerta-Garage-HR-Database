@@ -61,6 +61,13 @@ tr:last-child td{border-bottom:0}
 .bar{height:8px;background:#2a2823;border-radius:99px;overflow:hidden;min-width:120px}
 .bar>span{display:block;height:100%;background:var(--pri);border-radius:99px}
 .bar.done>span{background:var(--ok)}
+.hall{margin-bottom:12px;padding:16px;border-radius:var(--radius);border:1px solid var(--pri);background:linear-gradient(135deg,rgba(217,173,69,.18),rgba(217,173,69,.04) 60%),var(--card)}
+.hall-h{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;font-weight:700;font-size:16px;color:var(--pri-2);margin-bottom:12px}
+.hall-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
+.hall-card{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:12px}
+.hall-card.new{border-color:var(--pri);box-shadow:0 0 0 1px rgba(217,173,69,.25)}
+.hall-name{font-weight:600;margin-bottom:6px}
+.hall-meta{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
 dialog{border:0;border-radius:var(--radius);padding:0;width:min(520px,94vw)}
 dialog{background:var(--card);color:var(--text);border:1px solid var(--line)}
 dialog::backdrop{background:rgba(0,0,0,.65)}
@@ -620,6 +627,14 @@ const VIEWS = {
       const list = db.karyawan.filter(isTrainee).map(k => ({ k, t: rkck(k.id) })).sort((a, b) => b.t.total - a.t.total);
       const naik = promoted();
       app.innerHTML = `
+        <div class="hall">
+          <div class="hall-h"><span>🏆 Sudah naik ke ${esc(JABATAN_NAIK)}</span><span class="muted" style="font-size:13px;font-weight:400">${naik.length} orang · terbaru di depan</span></div>
+          ${naik.length ? `<div class="hall-grid">${naik.map((k, idx) => `<div class="hall-card${idx < 3 ? ' new' : ''}">
+              <div class="hall-name">${esc(k.nama)}</div>
+              <div class="hall-meta"><span class="badge ok">${fmtDate(k.tgl_mechanic)}</span><span>${rkck(k.id).total ? fmtNum(rkck(k.id).total) + ' RKCK' : ''}</span></div>
+            </div>`).join('')}</div>`
+          : `<div class="muted">${hasCol('tgl_mechanic') || !db.karyawan.length ? 'Belum ada trainee yang naik. Trainee otomatis pindah ke sini saat mencapai ' + fmtNum(TARGET_RKCK) + ' RKCK.' : 'Jalankan SQL terbaru di Supabase supaya tanggal naik tercatat.'}</div>`}
+        </div>
         <div class="grid" style="margin-bottom:12px">
           <div class="card stat"><div class="label">Trainee aktif</div><div class="val">${list.length}</div><div class="sub">jabatan Trainee</div></div>
           <div class="card stat"><div class="label">Sudah naik ke ${esc(JABATAN_NAIK)}</div><div class="val" style="color:var(--ok)">${naik.length}</div><div class="sub">naik otomatis saat mencapai ${fmtNum(TARGET_RKCK)} RKCK</div></div>
@@ -643,11 +658,6 @@ const VIEWS = {
             </tr>`; }).join('')}</tbody></table>`
           : empty('Belum ada trainee. Tambahkan karyawan dengan jabatan “Trainee”.')}
         </div>
-        <div class="card tbl" style="margin-top:12px">
-          <h3>Sudah naik ke ${esc(JABATAN_NAIK)} (${naik.length})</h3>
-          ${naik.length ? `<table><thead><tr><th>Nama</th><th>Jabatan sekarang</th><th class="num">Total RKCK</th><th>Tanggal naik</th></tr></thead>
-          <tbody>${naik.map(k => `<tr><td><b>${esc(k.nama)}</b></td><td>${esc(k.jabatan)}</td><td class="num">${fmtNum(rkck(k.id).total)}</td><td><span class="badge ok">${fmtDate(k.tgl_mechanic)}</span></td></tr>`).join('')}</tbody></table>`
-          : `<div class="muted">${hasCol('tgl_mechanic') || !db.karyawan.length ? 'Belum ada trainee yang naik.' : 'Jalankan SQL terbaru di Supabase supaya tanggal naik tercatat.'}</div>`}
         </div>`;
     },
     csv() {
