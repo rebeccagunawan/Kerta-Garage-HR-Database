@@ -159,6 +159,9 @@ const toUsername = e => String(e || '').replace('@' + USERNAME_DOMAIN, '');
 const KITS = ['Repair Kit', 'Cleaning Kit'];
 const JENIS_IZIN = ['Sakit', 'Izin', 'Cuti', 'Tanpa Keterangan'];
 const STATUS_IZIN = ['Menunggu', 'Disetujui', 'Ditolak'];
+const JABATAN = ['Trainee', 'Mechanic', 'Human Resource Manager', 'Logistic Manager', 'Steering Committee',
+  'Chief Operating Officer', 'Chief Financial Officer', 'Chief Executive Officer'];
+const jabOrder = j => { const i = JABATAN.indexOf(j); return i < 0 ? 99 : i; };
 
 /* Target naik jabatan trainee → mechanic (ubah di sini kalau aturannya berubah) */
 const TARGET_RKCK = 800;              // total Repair Kit + Cleaning Kit
@@ -346,8 +349,7 @@ function handleSession(session) {
 const SCHEMA = {
   karyawan: { title: 'Karyawan', fields: [
     { k: 'nama', l: 'Nama lengkap', req: 1 },
-    { k: 'nik', l: 'ID / NIK karyawan' },
-    { k: 'jabatan', l: 'Jabatan', req: 1, list: 'jabatanList' },
+    { k: 'jabatan', l: 'Jabatan', t: 'select', opt: JABATAN, req: 1 },
     { k: 'divisi', l: 'Divisi / Bagian', list: 'divisiList' },
     { k: 'tgl_masuk', l: 'Tanggal masuk kerja', t: 'date' },
     { k: 'hp', l: 'No. HP', t: 'tel' },
@@ -380,7 +382,8 @@ function openForm(type, id) {
     const req = f.req ? 'required' : '';
     let input;
     if (f.t === 'select') {
-      input = `<select name="${f.k}" ${req}>${opts(f.opt, v, v ? null : '— pilih —')}</select>`;
+      const list = !v || f.opt.includes(v) ? f.opt : [...f.opt, v];
+      input = `<select name="${f.k}" ${req}>${opts(list, v, v ? null : '— pilih —')}</select>`;
     } else if (f.t === 'emp') {
       const list = db.karyawan.filter(k => k.status !== 'Nonaktif' || k.id === v).sort(byName);
       input = `<select name="${f.k}" ${req}><option value="">— pilih —</option>${list.map(k => `<option value="${k.id}" ${k.id === v ? 'selected' : ''}>${esc(k.nama)} · ${esc(k.jabatan)}</option>`).join('')}</select>`;
@@ -396,7 +399,6 @@ function openForm(type, id) {
   dlg.innerHTML = `<form id="frm">
     <div class="dlg-h">${rec ? 'Edit' : 'Tambah'} ${sc.title}</div>
     <div class="dlg-b">${body}
-      <datalist id="jabatanList">${uniqOpts('jabatan')}</datalist>
       <datalist id="divisiList">${uniqOpts('divisi')}</datalist>
     </div>
     <div class="dlg-f"><button type="button" class="btn" onclick="dlg.close()">Batal</button><button type="submit" class="btn pri">Simpan</button></div>
@@ -471,7 +473,7 @@ const VIEWS = {
 
       const perJab = {};
       aktif.forEach(k => perJab[k.jabatan || '-'] = (perJab[k.jabatan || '-'] || 0) + 1);
-      const jabRows = Object.entries(perJab).sort((a, b) => b[1] - a[1]);
+      const jabRows = Object.entries(perJab).sort((a, b) => jabOrder(a[0]) - jabOrder(b[0]));
 
       const months = [], d = new Date(m + '-01T00:00:00');
       for (let i = 0; i < 6; i++) { const x = new Date(d.getFullYear(), d.getMonth() - i, 1); months.push(x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0')); }
@@ -505,9 +507,9 @@ const VIEWS = {
 
   karyawan: {
     render() {
-      const jab = [...new Set(db.karyawan.map(k => k.jabatan).filter(Boolean))].sort();
+      const jab = [...new Set([...JABATAN, ...db.karyawan.map(k => k.jabatan).filter(Boolean)])].sort((a, b) => jabOrder(a) - jabOrder(b));
       app.innerHTML = `<div class="toolbar">
-          <input class="grow" type="search" placeholder="Cari nama, ID, HP, divisi…" value="${esc(state.q.karyawan)}" oninput="state.q.karyawan=this.value;VIEWS.karyawan.list()">
+          <input class="grow" type="search" placeholder="Cari nama, HP, divisi…" value="${esc(state.q.karyawan)}" oninput="state.q.karyawan=this.value;VIEWS.karyawan.list()">
           <select onchange="state.f.jabatan=this.value;VIEWS.karyawan.list()">${opts(jab, state.f.jabatan, 'Semua jabatan')}</select>
           <select onchange="state.f.status=this.value;VIEWS.karyawan.list()">${opts(['Aktif', 'Nonaktif'], state.f.status, 'Semua status')}</select>
           <button class="btn" onclick="VIEWS.karyawan.csv()">Export CSV</button>
@@ -520,14 +522,14 @@ const VIEWS = {
       return db.karyawan.filter(k =>
         (!state.f.jabatan || k.jabatan === state.f.jabatan) &&
         (!state.f.status || (k.status || 'Aktif') === state.f.status) &&
-        (!q || [k.nama, k.nik, k.hp, k.jabatan, k.divisi].join(' ').toLowerCase().includes(q))
+        (!q || [k.nama, k.hp, k.jabatan, k.divisi].join(' ').toLowerCase().includes(q))
       ).sort(byName);
     },
     list() {
       const rows = this.rows(), y = today().slice(0, 4);
-      $('#list').innerHTML = rows.length ? `<table><thead><tr><th>Nama</th><th>ID</th><th>Jabatan</th><th>Divisi</th><th>Tgl masuk</th><th>No. HP</th><th>Status</th><th class="num">Total RKCK</th><th class="num">Izin ${y}</th><th></th></tr></thead>
+      $('#list').innerHTML = rows.length ? `<table><thead><tr><th>Nama</th><th>Jabatan</th><th>Divisi</th><th>Tgl masuk</th><th>No. HP</th><th>Status</th><th class="num">Total RKCK</th><th class="num">Izin ${y}</th><th></th></tr></thead>
         <tbody>${rows.map(k => `<tr>
-          <td><b>${esc(k.nama)}</b></td><td>${esc(k.nik || '-')}</td><td>${esc(k.jabatan)}</td><td>${esc(k.divisi || '-')}</td>
+          <td><b>${esc(k.nama)}</b></td><td>${esc(k.jabatan)}</td><td>${esc(k.divisi || '-')}</td>
           <td>${fmtDate(k.tgl_masuk)}</td><td>${esc(k.hp || '-')}</td>
           <td><span class="badge ${k.status === 'Nonaktif' ? 'bad' : 'ok'}">${esc(k.status || 'Aktif')}</span></td>
           <td class="num">${fmtNum(rkck(k.id).total)}</td><td class="num">${izinDaysYear(k.id, y)} hari</td><td class="act">${actions('karyawan', k.id)}</td></tr>`).join('')}</tbody></table>
@@ -535,8 +537,8 @@ const VIEWS = {
     },
     csv() {
       const y = today().slice(0, 4);
-      downloadCSV(`karyawan-${today()}.csv`, ['Nama', 'ID/NIK', 'Jabatan', 'Divisi', 'Tanggal masuk', 'No HP', 'Status', 'Total RKCK', `Izin ${y} (hari)`],
-        this.rows().map(k => [k.nama, k.nik, k.jabatan, k.divisi, k.tgl_masuk, k.hp, k.status || 'Aktif', rkck(k.id).total, izinDaysYear(k.id, y)]));
+      downloadCSV(`karyawan-${today()}.csv`, ['Nama', 'Jabatan', 'Divisi', 'Tanggal masuk', 'No HP', 'Status', 'Total RKCK', `Izin ${y} (hari)`],
+        this.rows().map(k => [k.nama, k.jabatan, k.divisi, k.tgl_masuk, k.hp, k.status || 'Aktif', rkck(k.id).total, izinDaysYear(k.id, y)]));
     }
   },
 
@@ -602,7 +604,7 @@ const VIEWS = {
       const eligible = list.filter(x => x.t.total >= TARGET_RKCK);
       app.innerHTML = `
         <div class="grid" style="margin-bottom:12px">
-          <div class="card stat"><div class="label">Trainee aktif</div><div class="val">${list.length}</div><div class="sub">jabatan mengandung kata "trainee"</div></div>
+          <div class="card stat"><div class="label">Trainee aktif</div><div class="val">${list.length}</div><div class="sub">jabatan Trainee</div></div>
           <div class="card stat"><div class="label">Sudah eligible naik ${esc(JABATAN_NAIK)}</div><div class="val" style="color:var(--ok)">${eligible.length}</div><div class="sub">total restock ≥ ${fmtNum(TARGET_RKCK)} RKCK</div></div>
           <div class="card stat"><div class="label">Belum mencapai target</div><div class="val">${list.length - eligible.length}</div><div class="sub">masih proses</div></div>
         </div>
@@ -623,7 +625,7 @@ const VIEWS = {
               <td>${ok ? '<span class="badge ok">Eligible ✓</span>' : '<span class="badge warn">Belum</span>'}</td>
               <td class="act">${ok ? `<button class="btn sm pri" onclick="promote('${k.id}')">Naikkan ke ${esc(JABATAN_NAIK)}</button>` : `<button class="btn sm" onclick="state.f.empR='${k.id}';state.f.bulanR='';state.f.kit='';show('restock')">Riwayat</button>`}</td>
             </tr>`; }).join('')}</tbody></table>`
-          : empty('Belum ada trainee. Tambahkan karyawan dengan jabatan yang mengandung kata “Trainee” (misalnya “Trainee Mechanic”).')}
+          : empty('Belum ada trainee. Tambahkan karyawan dengan jabatan “Trainee”.')}
         </div>`;
     },
     csv() {
