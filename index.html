@@ -133,6 +133,7 @@ code{background:#2a2823;padding:1px 5px;border-radius:4px;font-size:13px}
         <button data-tab="restock" onclick="show('restock')">Restock RKCK</button>
         <button data-tab="izin" onclick="show('izin')">Attendance</button>
         <button data-tab="trainee" onclick="show('trainee')">Trainee Progress</button>
+        <button data-tab="duty" onclick="show('duty')">Duty Hours</button>
         <button data-tab="sp" onclick="show('sp')">Warnings (SP)</button>
         <button data-tab="pemecatan" onclick="show('pemecatan')">Terminations</button>
       </nav>
@@ -169,7 +170,7 @@ const KIT = 'RKCK';   // 1 paket = Repair Kit + Cleaning Kit
 const JENIS_IZIN = ['Sakit', 'Izin', 'Cuti', 'Tanpa Keterangan'];
 const STATUS_IZIN = ['Menunggu', 'Disetujui', 'Ditolak'];
 const JABATAN = ['Trainee', 'Mechanic', 'Human Resource Manager', 'Logistic Manager', 'Steering Committee',
-  'Chief Operating Officer', 'Chief Financial Officer', 'Chief Executive Officer'];
+  'Chief Operating Officer', 'Chief Financial Officer', 'Chief Executive Officer', 'Boss'];
 /* Values stored in the database stay in Indonesian; these are the English labels shown on screen */
 const LABEL = { 'Sakit': 'Sick', 'Izin': 'Permission', 'Cuti': 'Leave', 'Tanpa Keterangan': 'No notice',
   'Menunggu': 'Pending', 'Disetujui': 'Approved', 'Ditolak': 'Rejected', 'Aktif': 'Active', 'Nonaktif': 'Inactive' };
@@ -181,7 +182,7 @@ const jabOrder = j => { const i = JABATAN.indexOf(j); return i < 0 ? 99 : i; };
 const TARGET_RKCK = 800;              // jumlah paket RKCK
 
 /* Attendance policy (ubah angka di sini kalau aturan HR berubah) */
-const POLICY = { windowDays: 30, maxAbsences: 2, maxAbsenceDays: 14, spDays: 60 };
+const POLICY = { windowDays: 30, maxAbsences: 2, maxAbsenceDays: 14, spDays: 60, dutyHours: 14, dutyPerAbsenceDay: 2, dutyRoles: ['Trainee', 'Mechanic'] };   // SOP: target applies to trainees & mechanics
 // SP2 = turun satu tingkat jabatan
 const DEMOTE = { 'Mechanic': 'Trainee', 'Human Resource Manager': 'Mechanic', 'Logistic Manager': 'Mechanic',
   'Steering Committee': 'Mechanic', 'Chief Operating Officer': 'Steering Committee',
@@ -192,8 +193,8 @@ const JABATAN_NAIK = 'Mechanic';      // jabatan baru setelah naik
 const $ = s => document.querySelector(s);
 const app = $('#app');
 const dlg = $('#dlg');
-let db = { karyawan: [], restock: [], izin: [], pemecatan: [], sp: [] };
-let pecatReady = true, spReady = true;
+let db = { karyawan: [], restock: [], izin: [], pemecatan: [], sp: [], duty: [] };
+let pecatReady = true, spReady = true, dutyReady = true;
 let sb = null, currentUser = null, lastLoad = 0;
 const authHashType = new URLSearchParams(location.hash.slice(1)).get('type');
 
@@ -221,6 +222,18 @@ const izinValid = i => i.status !== 'Ditolak';
 const hasCol = c => db.karyawan.some(k => c in k);
 const pecat = id => db.pemecatan.filter(x => x.karyawan_id === id).sort((a, b) => b.tanggal.localeCompare(a.tanggal))[0];
 const addDays = (d, n) => { const x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() + n); return new Date(x - x.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+/* ---------- Duty hours ---------- */
+const weekStart = d => { const x = new Date(d + 'T00:00:00'); const wd = (x.getDay() + 6) % 7; return addDays(d, -wd); };
+const absDaysIn = (id, from, to) => db.izin.filter(i => i.karyawan_id === id && izinValid(i)).reduce((s, i) => s + clampDays(i, from, to), 0);
+function dutyWeek(k, mon) {
+  const sun = addDays(mon, 6);
+  const rows = k.kode ? db.duty.filter(d => d.kode === k.kode && d.tanggal >= mon && d.tanggal <= sun) : [];
+  const min = rows.reduce((s, d) => s + (d.menit || 0), 0);
+  const req = POLICY.dutyRoles.includes(k.jabatan);
+  const target = req ? Math.max(0, POLICY.dutyHours - POLICY.dutyPerAbsenceDay * absDaysIn(k.id, mon, sun)) : 0;
+  return { hours: Math.round(min / 6) / 10, target, req, sessions: rows.length, auto: rows.filter(d => d.status && d.status !== 'Selesai').length };
+}
+const dutyWeekHasData = mon => db.duty.some(d => d.tanggal >= mon && d.tanggal <= addDays(mon, 6));
 const spActive = id => db.sp.filter(x => x.karyawan_id === id && x.berlaku_sampai >= today()).sort((a, b) => b.level - a.level || b.tanggal.localeCompare(a.tanggal))[0];
 const spBadge = x => x ? `<span class="badge ${x.level >= 2 ? 'bad' : 'warn'}" title="Active until ${fmtDate(x.berlaku_sampai)}">SP${x.level}</span>` : '';
 function attention(k) {
@@ -233,6 +246,8 @@ function attention(k) {
   if (counted.length > POLICY.maxAbsences) out.push(`${counted.length}x absences in ${POLICY.windowDays} days`);
   if (d > POLICY.maxAbsenceDays) out.push(`${d} days absent in ${POLICY.windowDays} days`);
   if (nn) out.push(`${nn}x no notice`);
+  const lastMon = addDays(weekStart(to), -7);
+  if (k.kode && dutyWeekHasData(lastMon)) { const w = dutyWeek(k, lastMon); if (w.req && w.hours < w.target) out.push(`${w.hours}h of ${w.target}h duty last week`); }
   const a = spActive(k.id); if (a) out.push(`SP${a.level} active until ${fmtDate(a.berlaku_sampai)}`);
   return out;
 }
@@ -313,13 +328,14 @@ function screen(name) {
 }
 
 /* ---------- Database ---------- */
-const ORDER = { karyawan: 'nama', restock: 'tanggal', izin: 'mulai', pemecatan: 'tanggal', sp: 'tanggal' };
+const ORDER = { karyawan: 'nama', restock: 'tanggal', izin: 'mulai', pemecatan: 'tanggal', sp: 'tanggal', duty: 'tanggal' };
 
 async function fetchAll(table) {
   const out = [], size = 1000;
   for (let from = 0; ; from += size) {
-    const { data, error } = await sb.from(table).select('*')
-      .order(ORDER[table], { ascending: table === 'karyawan' }).order('id')
+    let qy = sb.from(table).select('*');
+    if (table === 'duty') qy = qy.gte('tanggal', addDays(today(), -120));   // last ~4 months is enough
+    const { data, error } = await qy.order(ORDER[table], { ascending: table === 'karyawan' }).order('id')
       .range(from, from + size - 1);
     if (error) throw error;
     out.push(...data);
@@ -330,12 +346,13 @@ async function fetchAll(table) {
 
 async function refresh(manual) {
   try {
-    const [karyawan, restock, izin, pemecatan, sp] = await Promise.all([
+    const [karyawan, restock, izin, pemecatan, sp, duty] = await Promise.all([
       fetchAll('karyawan'), fetchAll('restock'), fetchAll('izin'),
       fetchAll('pemecatan').then(r => { pecatReady = true; return r; }).catch(() => { pecatReady = false; return []; }),
-      fetchAll('sp').then(r => { spReady = true; return r; }).catch(() => { spReady = false; return []; })
+      fetchAll('sp').then(r => { spReady = true; return r; }).catch(() => { spReady = false; return []; }),
+      fetchAll('duty').then(r => { dutyReady = true; return r; }).catch(() => { dutyReady = false; return []; })
     ]);
-    db = { karyawan, restock, izin, pemecatan, sp };
+    db = { karyawan, restock, izin, pemecatan, sp, duty };
     lastLoad = Date.now();
     VIEWS[state.tab].render();
     if (manual) toast('Latest data loaded');
@@ -410,7 +427,7 @@ let needPassword = authHashType === 'invite' || authHashType === 'recovery';
 function handleSession(session) {
   const user = session?.user || null;
   if (!user) {
-    currentUser = null; db = { karyawan: [], restock: [], izin: [], pemecatan: [], sp: [] };
+    currentUser = null; db = { karyawan: [], restock: [], izin: [], pemecatan: [], sp: [], duty: [] };
     screen('auth'); return;
   }
   if (currentUser?.id === user.id) return; // token refresh, dll.
@@ -430,7 +447,8 @@ const SCHEMA = {
     { k: 'tgl_masuk', l: 'Start date', t: 'date' },
     { k: 'hp', l: 'Phone number', t: 'tel' },
     { k: 'status', l: 'Status', t: 'select', opt: ['Aktif', 'Nonaktif'], def: 'Aktif' },
-    { k: 'tgl_mechanic', l: 'Promoted to Mechanic on (filled automatically)', t: 'date', col: 1 } ] },
+    { k: 'tgl_mechanic', l: 'Promoted to Mechanic on (filled automatically)', t: 'date', col: 1 },
+    { k: 'kode', l: 'Attendance code (e.g. KTN-045)', col: 1 } ] },
   restock: { title: 'Restock RKCK', fields: [
     { k: 'tanggal', l: 'Restock date', t: 'date', req: 1, def: today },
     { k: 'jumlah', l: 'RKCK packs (Repair Kit + Cleaning Kit)', t: 'number', req: 1 },
@@ -591,11 +609,148 @@ async function promote(id) {
   Object.assign(k, data); VIEWS[state.tab].render(); celebrate(k);
 }
 
+/* ---------- Import attendance CSV ---------- */
+function parseCSV(text) {
+  const rows = []; let row = [], cur = '', q = false;
+  text = text.replace(/^\ufeff/, '');
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+    else if (c === '"') q = true;
+    else if (c === ',' || c === ';') { row.push(cur); cur = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cur); rows.push(row); row = []; cur = ''; }
+    else cur += c;
+  }
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  const head = rows.shift().map(h => h.trim());
+  return rows.filter(r => r.some(x => x.trim())).map(r => Object.fromEntries(head.map((h, i) => [h, (r[i] || '').trim()])));
+}
+const SMALL = new Set(['el', 'van', 'von', 'de', 'da', 'di', 'la', 'le']);
+const toks = n => String(n || '').toLowerCase().replace(/\(.*?\)/g, ' ').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
+function lev(a, b) { const m = a.length, n = b.length; if (Math.abs(m - n) > 1) return 2; const d = Array.from({ length: m + 1 }, (_, i) => [i]); for (let j = 1; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[m][n]; }
+// full-word match (typos and prefixes allowed); single-letter initials only count half and never on their own
+const tokEq = (a, b) => a.length > 1 && b.length > 1 && (a === b || (a.length >= 3 && b.length >= 3 && lev(a, b) <= 1) || (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a))));
+const tokIni = (a, b) => (a.length === 1 || b.length === 1) && a[0] === b[0];
+function nameScore(a, b) {
+  const A = toks(a), B = toks(b); if (!A.length || !B.length) return 0;
+  if (A.join(' ') === B.join(' ')) return 2;
+  const As = A.filter(t => !SMALL.has(t)), Bs = B.filter(t => !SMALL.has(t));
+  if (!As.length || !Bs.length) return 0;
+  const full = As.filter(t => Bs.some(u => tokEq(t, u))).length;
+  if (!full) return 0;
+  const ini = As.filter(t => !Bs.some(u => tokEq(t, u)) && Bs.some(u => tokIni(t, u))).length;
+  const sc = (full + ini * 0.5) / Math.min(As.length, Bs.length);
+  return tokEq(As[0], Bs[0]) && As[0].length >= 3 ? Math.max(sc, 0.8) : sc;
+}
+const JAB_FIX = { 'Human Resources Manager': 'Human Resource Manager' };
+
+function importDuty() {
+  if (!dutyReady) { alert('Run the Duty Hours SQL in Supabase first.'); return; }
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.csv,text/csv';
+  inp.onchange = () => { const f = inp.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => importPreview(r.result, f.name); r.readAsText(f); };
+  inp.click();
+}
+
+function importPreview(text, fname) {
+  let rows;
+  try { rows = parseCSV(text); } catch (e) { alert('Could not read this file.'); return; }
+  const need = ['Tanggal', 'Kode', 'Nama', 'Check-in', 'Total (menit)'];
+  if (!rows.length || need.some(h => !(h in rows[0]))) { alert('This does not look like the attendance export.\nExpected columns: ' + need.join(', ')); return; }
+  const sessions = rows.filter(r => r.Kode && /^\d{4}-\d{2}-\d{2}$/.test(r.Tanggal)).map(r => ({
+    kode: r.Kode, nama_absen: r.Nama, tanggal: r.Tanggal, check_in: r['Check-in'], check_out: r['Check-out'] || '',
+    menit: parseInt(r['Total (menit)'], 10) || 0, status: r.Status || null, jabatan: r.Jabatan || '' }));
+  const codes = {}; sessions.forEach(x => { const c = codes[x.kode] ||= { kode: x.kode, nama: x.nama_absen, jabatan: '', n: 0, min: 0 }; c.n++; c.min += x.menit; if (x.jabatan) c.jabatan = x.jabatan; });
+  const byKode = Object.fromEntries(db.karyawan.filter(k => k.kode).map(k => [k.kode, k]));
+  const unlinked = Object.values(codes).filter(c => !byKode[c.kode]);
+  // auto-match: best unique pairs, exact names first
+  const free = db.karyawan.filter(k => !k.kode), pairs = [];
+  unlinked.forEach(c => free.forEach(k => { const sc = nameScore(c.nama, k.nama); if (sc >= 0.75) pairs.push([sc, c.kode, k.id]); }));
+  pairs.sort((a, b) => b[0] - a[0]); const pick = {}, used = new Set();
+  pairs.forEach(([sc, kode, id]) => { if (!pick[kode] && !used.has(id)) { pick[kode] = id; used.add(id); } });
+  const dates = sessions.map(x => x.tanggal).sort();
+  const empOpts = free.slice().sort(byName).map(k => `<option value="${k.id}">${esc(k.nama)} · ${esc(k.jabatan)}</option>`).join('');
+  unlinked.sort((a, b) => (pick[a.kode] ? 1 : 0) - (pick[b.kode] ? 1 : 0) || a.nama.localeCompare(b.nama));
+  dlg.oncancel = null;
+  dlg.innerHTML = `<div class="dlg-h">Import duty hours · ${esc(fname)}</div>
+    <div class="dlg-b">
+      <div class="muted">${pl(sessions.length, 'session')} · ${pl(Object.keys(codes).length, 'person', 'people')} · ${fmtDate(dates[0])} – ${fmtDate(dates[dates.length - 1])}</div>
+      ${unlinked.length ? `<div><b>Link attendance codes to employees (${unlinked.length})</b>
+        <p class="muted" style="margin:4px 0 8px;font-size:13px">Only needed once per person. Auto-matched names are pre-selected; please check them. Codes you skip are still imported and can be linked later.</p>
+        <table><thead><tr><th>Code</th><th>Name in attendance</th><th class="num">Hours</th><th>Website employee</th></tr></thead><tbody>
+        ${unlinked.map(c => `<tr data-kode="${esc(c.kode)}"><td style="white-space:nowrap">${esc(c.kode)}</td><td>${esc(c.nama)}${c.jabatan ? `<div class="muted" style="font-size:12px">${esc(c.jabatan)}</div>` : ''}</td><td class="num">${(c.min / 60).toFixed(1)}</td>
+          <td><select class="map" style="min-width:200px"><option value="__new">+ Add as new employee</option><option value="__skip">Skip for now</option>${empOpts}</select>
+          <select class="newjab" style="margin-top:4px">${opts(JABATAN, JAB_FIX[c.jabatan] || c.jabatan || 'Mechanic')}</select></td></tr>`).join('')}
+        </tbody></table></div>` : '<div>✓ All attendance codes are already linked to employees.</div>'}
+      <div class="err" id="impErr"></div>
+    </div>
+    <div class="dlg-f"><button class="btn" onclick="dlg.close()">Cancel</button><button class="btn pri" id="impGo">Import ${pl(sessions.length, 'session')}</button></div>`;
+  dlg.style.width = 'min(820px,96vw)';
+  dlg.addEventListener('close', () => { dlg.style.width = ''; }, { once: true });
+  dlg.querySelectorAll('tr[data-kode]').forEach(tr => {
+    const sel = tr.querySelector('.map'), jab = tr.querySelector('.newjab'), id = pick[tr.dataset.kode];
+    sel.value = id || '__new';
+    const sync = () => { jab.style.display = sel.value === '__new' ? '' : 'none'; };
+    sel.onchange = sync; sync();
+  });
+  $('#impGo').onclick = async () => {
+    const btn = $('#impGo'); btn.disabled = true; btn.textContent = 'Importing…';
+    try {
+      const chosen = new Set();
+      for (const tr of dlg.querySelectorAll('tr[data-kode]')) {
+        const v = tr.querySelector('.map').value; if (v.startsWith('__')) continue;
+        if (chosen.has(v)) throw new Error(`${emp(v)?.nama} is selected for more than one code.`);
+        chosen.add(v);
+      }
+      for (const tr of dlg.querySelectorAll('tr[data-kode]')) {
+        const kode = tr.dataset.kode, v = tr.querySelector('.map').value;
+        if (v === '__skip') continue;
+        if (v === '__new') {
+          const { error } = await sb.from('karyawan').insert({ nama: codes[kode].nama, jabatan: tr.querySelector('.newjab').value, status: 'Aktif', kode });
+          if (error) throw error;
+        } else {
+          const { error } = await sb.from('karyawan').update({ kode }).eq('id', v);
+          if (error) throw error;
+        }
+      }
+      const rowsUp = sessions.map(({ jabatan, ...x }) => x);
+      for (let i = 0; i < rowsUp.length; i += 500) {
+        const { error } = await sb.from('duty').upsert(rowsUp.slice(i, i + 500), { onConflict: 'kode,tanggal,check_in,check_out' });
+        if (error) throw error;
+      }
+      dlg.close(); state.f.week = weekStart(dates[dates.length - 1]); await refresh(false);
+      toast(`Imported ${pl(sessions.length, 'session')}`);
+    } catch (e) {
+      $('#impErr').textContent = 'Import stopped: ' + (e.message || e); btn.disabled = false; btn.textContent = 'Try again';
+    }
+  };
+  dlg.showModal();
+}
+
+function linkCode(kode, nama) {
+  const free = db.karyawan.filter(k => !k.kode).sort((a, b) => nameScore(nama, b.nama) - nameScore(nama, a.nama) || byName(a, b));
+  dlg.oncancel = null;
+  dlg.innerHTML = `<div class="dlg-h">Link ${esc(kode)} · ${esc(nama)}</div>
+    <div class="dlg-b"><label>Website employee<select id="lnk"><option value="__new">+ Add as new employee</option>${free.map(k => `<option value="${k.id}">${esc(k.nama)} · ${esc(k.jabatan)}</option>`).join('')}</select></label>
+    <label id="lnkJabL">Position (new employee)<select id="lnkJab">${opts(JABATAN, 'Mechanic')}</select></label></div>
+    <div class="dlg-f"><button class="btn" onclick="dlg.close()">Cancel</button><button class="btn pri" id="lnkGo">Save</button></div>`;
+  const sel = $('#lnk'); if (free.length && nameScore(nama, free[0].nama) >= 0.75) sel.value = free[0].id;
+  const sync = () => { $('#lnkJabL').style.display = sel.value === '__new' ? '' : 'none'; }; sel.onchange = sync; sync();
+  $('#lnkGo').onclick = async () => {
+    const v = sel.value;
+    const { error } = v === '__new' ? await sb.from('karyawan').insert({ nama, jabatan: $('#lnkJab').value, status: 'Aktif', kode })
+      : await sb.from('karyawan').update({ kode }).eq('id', v);
+    if (error) { alert('Could not save: ' + error.message); return; }
+    dlg.close(); await refresh(false); toast('Linked');
+  };
+  dlg.showModal();
+}
+
 /* ---------- Tampilan ---------- */
 const state = {
   tab: 'dashboard',
-  q: { karyawan: '', restock: '', izin: '', pemecatan: '', sp: '' },
-  f: { spShow: 'active', bulanP: '', jabatan: '', status: '', empR: '', bulanR: '', bulanI: '', jenis: '', statusI: '' }
+  q: { karyawan: '', restock: '', izin: '', pemecatan: '', sp: '', duty: '' },
+  f: { week: '', dutyShow: 'all', spShow: 'active', bulanP: '', jabatan: '', status: '', empR: '', bulanR: '', bulanI: '', jenis: '', statusI: '' }
 };
 
 function show(tab) {
@@ -640,7 +795,7 @@ const VIEWS = {
               <td>${why.map(w => `<span class="badge ${/SP|no notice/.test(w) ? 'bad' : 'warn'}" style="margin:0 4px 4px 0">${esc(w)}</span>`).join('')}</td>
               <td class="act"><button class="btn sm" onclick="showAbsences('${k.id}')">Absences</button> <button class="btn sm" onclick="openForm('sp');setTimeout(()=>{const f=$('#frm');if(f){f.karyawan_id.value='${k.id}';f.karyawan_id.dispatchEvent(new Event('change'))}},0)">Issue SP</button></td></tr>`).join('')}</tbody></table>`
             : '<div class="muted">Nobody is over the limits 👍</div>'}
-            <p class="muted foot">Flagged when, in the last ${POLICY.windowDays} days: more than ${POLICY.maxAbsences} absences, more than ${POLICY.maxAbsenceDays} days absent, or any no-notice absence (leave is not counted), or when an SP is active.</p>
+            <p class="muted foot">Flagged when, in the last ${POLICY.windowDays} days: more than ${POLICY.maxAbsences} absences, more than ${POLICY.maxAbsenceDays} days absent, or any no-notice absence (leave is not counted), when last week's duty was below target, or when an SP is active.</p>
           </div>`; })()}
         <div class="grid2">
           <div class="card"><h3>Absent today (${absen.length})</h3>
@@ -790,6 +945,72 @@ const VIEWS = {
     csv() {
       downloadCSV(`trainee-progress-${today()}.csv`, ['Name', 'Position', 'Restocks', 'Total RKCK packs', 'Target', 'Progress (%)', 'Status'],
         db.karyawan.filter(isTrainee).map(k => { const t = rkck(k.id); return [k.nama, k.jabatan, t.count, t.total, TARGET_RKCK, pct(t.total), t.total >= TARGET_RKCK ? 'Eligible' : 'In progress']; }));
+    }
+  },
+
+  duty: {
+    weeks() {
+      const t = today(), cur = weekStart(t), first = db.duty.length ? weekStart(db.duty.reduce((m, d) => d.tanggal < m ? d.tanggal : m, t)) : cur, out = [];
+      for (let w = cur; w >= first && out.length < 18; w = addDays(w, -7)) out.push(w);
+      return out;
+    },
+    render() {
+      const weeks = this.weeks();
+      if (!state.f.week || !weeks.includes(state.f.week)) state.f.week = weeks.find(dutyWeekHasData) || weeks[0];
+      const lab = w => `${fmtDate(w)} – ${fmtDate(addDays(w, 6))}${w === weekStart(today()) ? ' (this week)' : ''}`;
+      app.innerHTML = `${dutyReady ? '' : `<div class="card" style="margin-bottom:12px;border-color:var(--bad)"><b>Duty Hours is not set up yet.</b><p class="muted" style="margin:6px 0 0">Run the Duty Hours SQL in Supabase (SQL Editor), then click ↻ Refresh.</p></div>`}
+        <div class="toolbar">
+          <select onchange="state.f.week=this.value;VIEWS.duty.list()">${weeks.map(w => `<option value="${w}" ${w === state.f.week ? 'selected' : ''}>${lab(w)}</option>`).join('')}</select>
+          <input class="grow" type="search" placeholder="Search name…" value="${esc(state.q.duty)}" oninput="state.q.duty=this.value;VIEWS.duty.list()">
+          <select onchange="state.f.dutyShow=this.value;VIEWS.duty.list()">${[['all', 'Everyone'], ['below', 'Below target'], ['met', 'Target met']].map(([v, l]) => `<option value="${v}" ${state.f.dutyShow === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+          <button class="btn" onclick="VIEWS.duty.csv()">Export CSV</button>
+          <button class="btn pri" onclick="importDuty()">⬆ Import attendance CSV</button>
+        </div>
+        <div class="grid" id="sum" style="margin-bottom:12px"></div>
+        <div class="card tbl" id="list"></div>
+        <div id="unl"></div>`;
+      this.list();
+    },
+    rows() {
+      const mon = state.f.week, inProg = addDays(mon, 6) >= today(), q = state.q.duty.toLowerCase();
+      return db.karyawan.filter(k => k.status !== 'Nonaktif').map(k => {
+        const w = dutyWeek(k, mon);
+        const st = !k.kode ? 'nocode' : !w.req ? 'exempt' : w.target === 0 ? 'leave' : w.hours >= w.target ? 'met' : inProg ? 'prog' : 'below';
+        return { k, w, st };
+      }).filter(r => (!q || r.k.nama.toLowerCase().includes(q)) &&
+        (state.f.dutyShow === 'all' || (state.f.dutyShow === 'met' ? ['met', 'leave', 'exempt'].includes(r.st) : ['below', 'prog'].includes(r.st))))
+        .sort((a, b) => ({ below: 0, prog: 1, met: 2, leave: 3, exempt: 4, nocode: 5 }[a.st] - { below: 0, prog: 1, met: 2, leave: 3, exempt: 4, nocode: 5 }[b.st]) || a.w.hours - b.w.hours || byName(a.k, b.k));
+    },
+    list() {
+      const mon = state.f.week, sun = addDays(mon, 6), rows = this.rows();
+      const inWeek = db.duty.filter(d => d.tanggal >= mon && d.tanggal <= sun), days = [...new Set(inWeek.map(d => d.tanggal))].sort();
+      const all = db.karyawan.filter(k => k.status !== 'Nonaktif').map(k => ({ k, w: dutyWeek(k, mon) }));
+      const linked = all.filter(x => x.k.kode && x.w.req), met = linked.filter(x => x.w.hours >= x.w.target).length;
+      const inProg = sun >= today();
+      $('#sum').innerHTML = `
+        <div class="card stat"><div class="label">Target met</div><div class="val" style="color:var(--ok)">${met}</div><div class="sub">of ${linked.length} trainees & mechanics</div></div>
+        <div class="card stat"><div class="label">${inProg ? 'Not there yet' : 'Below target'}</div><div class="val" style="color:${inProg ? 'var(--warn)' : 'var(--bad)'}">${linked.length - met}</div><div class="sub">target ${POLICY.dutyHours}h, minus ${POLICY.dutyPerAbsenceDay}h per absence day</div></div>
+        <div class="card stat"><div class="label">Data in this week</div><div class="val" style="font-size:22px;margin-top:8px">${days.length ? `${days.length}/7 days` : 'No data'}</div><div class="sub">${days.length ? `${fmtDate(days[0])} – ${fmtDate(days[days.length - 1])}` : 'import the attendance CSV'}</div></div>`;
+      const badge = r => ({ met: '<span class="badge ok">Met ✓</span>', leave: '<span class="badge">On leave</span>', prog: '<span class="badge warn">In progress</span>', below: '<span class="badge bad">Below target</span>', nocode: '<span class="badge" title="Set the attendance code in Employees → Edit">No code</span>', exempt: '<span class="badge" title="The 14h target applies to trainees and mechanics">Not required</span>' }[r.st]);
+      $('#list').innerHTML = (days.length && days.length < 7 && !inProg ? `<p class="muted" style="margin:0 0 8px;font-size:13px">⚠️ Only ${days.length} of 7 days are in the data for this week. Import the missing days for an accurate result.</p>` : '') +
+        (rows.length ? `<table><thead><tr><th>Name</th><th class="num">Hours</th><th class="num">Target</th><th style="min-width:160px">Progress</th><th>Status</th><th class="num">Sessions</th></tr></thead>
+        <tbody>${rows.map(({ k, w, st }) => `<tr>
+          <td><b>${esc(k.nama)}</b><div class="muted" style="font-size:12px">${esc(k.jabatan)}${k.kode ? ' · ' + esc(k.kode) : ''}</div></td>
+          <td class="num"><b>${st === 'nocode' ? '-' : w.hours}</b></td><td class="num">${w.req ? w.target + 'h' : '-'}</td>
+          <td>${st === 'nocode' || !w.req || w.target === 0 ? '' : `<div class="bar ${w.hours >= w.target ? 'done' : ''}"><span style="width:${Math.min(100, Math.round(w.hours / w.target * 100))}%"></span></div>`}</td>
+          <td>${badge({ st })}${w.auto ? `<div class="muted" style="font-size:12px" title="Session closed automatically, possibly forgot to check out">${w.auto}x auto-closed</div>` : ''}</td>
+          <td class="num">${st === 'nocode' ? '-' : w.sessions}</td></tr>`).join('')}</tbody></table>`
+        : empty('Nothing matches the filter.'));
+      const known = new Set(db.karyawan.filter(k => k.kode).map(k => k.kode)), un = {};
+      inWeek.filter(d => !known.has(d.kode)).forEach(d => { const u = un[d.kode] ||= { nama: d.nama_absen, min: 0 }; u.min += d.menit; });
+      const ul = Object.entries(un);
+      $('#unl').innerHTML = ul.length ? `<div class="card tbl" style="margin-top:12px"><h3>Attendance codes not linked to an employee (${ul.length})</h3>
+        <table><tbody>${ul.map(([kode, u]) => `<tr><td>${esc(kode)}</td><td>${esc(u.nama)}</td><td class="num">${(u.min / 60).toFixed(1)}h</td><td class="act"><button class="btn sm" data-k="${esc(kode)}" data-n="${esc(u.nama)}" onclick="linkCode(this.dataset.k, this.dataset.n)">Link…</button></td></tr>`).join('')}</tbody></table></div>` : '';
+    },
+    csv() {
+      const mon = state.f.week;
+      downloadCSV(`duty-${mon}.csv`, ['Name', 'Position', 'Code', 'Hours', 'Target', 'Status', 'Sessions', 'Auto-closed'],
+        this.rows().map(({ k, w, st }) => [k.nama, k.jabatan, k.kode || '', w.hours, w.target, { met: 'Met', leave: 'On leave', prog: 'In progress', below: 'Below target', nocode: 'No code', exempt: 'Not required' }[st], w.sessions, w.auto]));
     }
   },
 
