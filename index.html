@@ -133,6 +133,7 @@ code{background:#2a2823;padding:1px 5px;border-radius:4px;font-size:13px}
         <button data-tab="restock" onclick="show('restock')">Restock RKCK</button>
         <button data-tab="izin" onclick="show('izin')">Attendance</button>
         <button data-tab="trainee" onclick="show('trainee')">Trainee Progress</button>
+        <button data-tab="sp" onclick="show('sp')">Warnings (SP)</button>
         <button data-tab="pemecatan" onclick="show('pemecatan')">Terminations</button>
       </nav>
     </div>
@@ -178,14 +179,21 @@ const jabOrder = j => { const i = JABATAN.indexOf(j); return i < 0 ? 99 : i; };
 
 /* Target naik jabatan trainee → mechanic (ubah di sini kalau aturannya berubah) */
 const TARGET_RKCK = 800;              // jumlah paket RKCK
+
+/* Attendance policy (ubah angka di sini kalau aturan HR berubah) */
+const POLICY = { windowDays: 30, maxAbsences: 2, maxAbsenceDays: 14, spDays: 60 };
+// SP2 = turun satu tingkat jabatan
+const DEMOTE = { 'Mechanic': 'Trainee', 'Human Resource Manager': 'Mechanic', 'Logistic Manager': 'Mechanic',
+  'Steering Committee': 'Mechanic', 'Chief Operating Officer': 'Steering Committee',
+  'Chief Financial Officer': 'Steering Committee', 'Chief Executive Officer': 'Steering Committee' };
 const JABATAN_TRAINEE = /trainee/i;   // jabatan yang mengandung kata "trainee"
 const JABATAN_NAIK = 'Mechanic';      // jabatan baru setelah naik
 
 const $ = s => document.querySelector(s);
 const app = $('#app');
 const dlg = $('#dlg');
-let db = { karyawan: [], restock: [], izin: [], pemecatan: [] };
-let pecatReady = true;
+let db = { karyawan: [], restock: [], izin: [], pemecatan: [], sp: [] };
+let pecatReady = true, spReady = true;
 let sb = null, currentUser = null, lastLoad = 0;
 const authHashType = new URLSearchParams(location.hash.slice(1)).get('type');
 
@@ -212,6 +220,22 @@ function clampDays(i, from, to) {
 const izinValid = i => i.status !== 'Ditolak';
 const hasCol = c => db.karyawan.some(k => c in k);
 const pecat = id => db.pemecatan.filter(x => x.karyawan_id === id).sort((a, b) => b.tanggal.localeCompare(a.tanggal))[0];
+const addDays = (d, n) => { const x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() + n); return new Date(x - x.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+const spActive = id => db.sp.filter(x => x.karyawan_id === id && x.berlaku_sampai >= today()).sort((a, b) => b.level - a.level || b.tanggal.localeCompare(a.tanggal))[0];
+const spBadge = x => x ? `<span class="badge ${x.level >= 2 ? 'bad' : 'warn'}" title="Active until ${fmtDate(x.berlaku_sampai)}">SP${x.level}</span>` : '';
+function attention(k) {
+  if (k.status === 'Nonaktif') return [];
+  const to = today(), from = addDays(to, -(POLICY.windowDays - 1)), out = [];
+  const rec = db.izin.filter(i => i.karyawan_id === k.id && izinValid(i) && clampDays(i, from, to) > 0);
+  const counted = rec.filter(i => i.jenis !== 'Cuti');
+  const d = counted.reduce((s, i) => s + clampDays(i, from, to), 0);
+  const nn = rec.filter(i => i.jenis === 'Tanpa Keterangan').length;
+  if (counted.length > POLICY.maxAbsences) out.push(`${counted.length}x absences in ${POLICY.windowDays} days`);
+  if (d > POLICY.maxAbsenceDays) out.push(`${d} days absent in ${POLICY.windowDays} days`);
+  if (nn) out.push(`${nn}x no notice`);
+  const a = spActive(k.id); if (a) out.push(`SP${a.level} active until ${fmtDate(a.berlaku_sampai)}`);
+  return out;
+}
 const izinCount = id => db.izin.filter(i => i.karyawan_id === id && izinValid(i)).length;
 function absStats(id, from = '0000-01-01', to = '9999-12-31') {
   const st = { count: 0, days: 0, by: {}, reasons: [] };
@@ -247,8 +271,9 @@ const promoted = () => db.karyawan.filter(k => k.tgl_mechanic).sort((a, b) => b.
 const isTrainee = k => JABATAN_TRAINEE.test(k.jabatan || '') && k.status !== 'Nonaktif';
 function rkck(id) {
   const t = { total: 0, count: 0, last: null };
+  const since = emp(id)?.rkck_mulai || '';
   db.restock.forEach(r => {
-    if (r.petugas !== id) return;
+    if (r.petugas !== id || (since && r.tanggal < since)) return;
     const n = Number(r.jumlah || 0);
     t.total += n; t.count++;
     if (!t.last || r.tanggal > t.last) t.last = r.tanggal;
@@ -288,7 +313,7 @@ function screen(name) {
 }
 
 /* ---------- Database ---------- */
-const ORDER = { karyawan: 'nama', restock: 'tanggal', izin: 'mulai', pemecatan: 'tanggal' };
+const ORDER = { karyawan: 'nama', restock: 'tanggal', izin: 'mulai', pemecatan: 'tanggal', sp: 'tanggal' };
 
 async function fetchAll(table) {
   const out = [], size = 1000;
@@ -305,11 +330,12 @@ async function fetchAll(table) {
 
 async function refresh(manual) {
   try {
-    const [karyawan, restock, izin, pemecatan] = await Promise.all([
+    const [karyawan, restock, izin, pemecatan, sp] = await Promise.all([
       fetchAll('karyawan'), fetchAll('restock'), fetchAll('izin'),
-      fetchAll('pemecatan').then(r => { pecatReady = true; return r; }).catch(() => { pecatReady = false; return []; })
+      fetchAll('pemecatan').then(r => { pecatReady = true; return r; }).catch(() => { pecatReady = false; return []; }),
+      fetchAll('sp').then(r => { spReady = true; return r; }).catch(() => { spReady = false; return []; })
     ]);
-    db = { karyawan, restock, izin, pemecatan };
+    db = { karyawan, restock, izin, pemecatan, sp };
     lastLoad = Date.now();
     VIEWS[state.tab].render();
     if (manual) toast('Latest data loaded');
@@ -384,7 +410,7 @@ let needPassword = authHashType === 'invite' || authHashType === 'recovery';
 function handleSession(session) {
   const user = session?.user || null;
   if (!user) {
-    currentUser = null; db = { karyawan: [], restock: [], izin: [], pemecatan: [] };
+    currentUser = null; db = { karyawan: [], restock: [], izin: [], pemecatan: [], sp: [] };
     screen('auth'); return;
   }
   if (currentUser?.id === user.id) return; // token refresh, dll.
@@ -409,6 +435,11 @@ const SCHEMA = {
     { k: 'tanggal', l: 'Restock date', t: 'date', req: 1, def: today },
     { k: 'jumlah', l: 'RKCK packs (Repair Kit + Cleaning Kit)', t: 'number', req: 1 },
     { k: 'petugas', l: 'Restocked by', t: 'emp', req: 1 } ] },
+  sp: { title: 'Warning letter (SP)', fields: [
+    { k: 'karyawan_id', l: 'Employee', t: 'emp', req: 1 },
+    { k: 'level', l: 'Level', t: 'sel2', opt: [['1', 'SP1 · warning'], ['2', 'SP2 · demotion'], ['3', 'SP3 · termination']], req: 1 },
+    { k: 'tanggal', l: 'Date issued', t: 'date', req: 1, def: today },
+    { k: 'alasan', l: 'Reason', t: 'textarea' } ] },
   pemecatan: { title: 'Termination', fields: [
     { k: 'karyawan_id', l: 'Employee', t: 'emp', req: 1 },
     { k: 'tanggal', l: 'Termination date', t: 'date', req: 1, def: today },
@@ -429,6 +460,7 @@ function uniqOpts(field) {
 function openForm(type, id) {
   const sc = SCHEMA[type];
   const rec = id ? db[type].find(r => r.id === id) : null;
+  if (type === 'sp' && !spReady) { alert('Run the Warnings (SP) SQL in Supabase first.'); return; }
   if (type === 'pemecatan' && !pecatReady) { alert('Run the Terminations SQL in Supabase first.'); return; }
   if (type !== 'karyawan' && !db.karyawan.length) { alert('Add an employee first.'); return; }
   const body = sc.fields.filter(f => !f.col || hasCol(f.k)).map(f => {
@@ -438,6 +470,8 @@ function openForm(type, id) {
     if (f.t === 'select') {
       const list = !v || f.opt.includes(v) ? f.opt : [...f.opt, v];
       input = `<select name="${f.k}" ${req}>${opts(list, v, v ? null : '— select —')}</select>`;
+    } else if (f.t === 'sel2') {
+      input = `<select name="${f.k}" ${req}>${f.opt.map(([val, lab]) => `<option value="${val}" ${String(v) === val ? 'selected' : ''}>${esc(lab)}</option>`).join('')}</select>`;
     } else if (f.t === 'emp') {
       const list = db.karyawan.filter(k => k.status !== 'Nonaktif' || k.id === v).sort(byName);
       input = `<select name="${f.k}" ${req}><option value="">— select —</option>${list.map(k => `<option value="${k.id}" ${k.id === v ? 'selected' : ''}>${esc(k.nama)} · ${esc(k.jabatan)}</option>`).join('')}</select>`;
@@ -471,6 +505,15 @@ function openForm(type, id) {
     btn.disabled = false; btn.textContent = 'Save';
     if (error) { alert('Could not save: ' + error.message); return; }
 
+    if (type === 'sp') {
+      const before = emp(saved.karyawan_id)?.jabatan;
+      dlg.close(); await refresh(false);
+      const k = emp(saved.karyawan_id);
+      toast(saved.level == 3 ? `${k?.nama} received SP3 and has been terminated`
+        : saved.level == 2 && k && before !== k.jabatan ? `${k.nama} received SP2 and was demoted to ${k.jabatan}`
+        : `SP${saved.level} issued to ${k?.nama}`);
+      return;
+    }
     if (type === 'pemecatan') {
       dlg.close(); await refresh(false);
       toast(`${empName(saved.karyawan_id)} recorded as terminated and set to Inactive`);
@@ -489,6 +532,24 @@ function openForm(type, id) {
     if (idx >= 0) db[type][idx] = saved; else db[type].push(saved);
     dlg.close(); VIEWS[state.tab].render(); toast('Saved');
   };
+  if (type === 'sp') {
+    const f = $('#frm'), info = document.createElement('div');
+    info.className = 'card'; info.style.cssText = 'padding:10px 12px;font-size:14px';
+    f.querySelector('.dlg-b').appendChild(info);
+    const upd = (setLevel) => {
+      const id = f.karyawan_id.value, k = emp(id), cur = spActive(id);
+      if (setLevel && !rec) f.level.value = String(Math.min(3, (cur?.level || 0) + 1));
+      const lv = +f.level.value;
+      info.innerHTML = !k ? '<span class="muted">Select an employee to see what happens.</span>'
+        : (cur ? `<div class="muted" style="margin-bottom:4px">Currently: SP${cur.level} active until ${fmtDate(cur.berlaku_sampai)}</div>` : '') +
+          (lv === 1 ? `⚠️ Warning only. ${k.jabatan === 'Trainee' ? 'Promotion to Mechanic is <b>postponed</b> while it is active. ' : ''}Active for ${POLICY.spDays} days.`
+          : lv === 2 ? (DEMOTE[k.jabatan] ? `⬇️ <b>${esc(k.nama)}</b> will be demoted from <b>${esc(k.jabatan)}</b> to <b>${esc(DEMOTE[k.jabatan])}</b>${DEMOTE[k.jabatan] === 'Trainee' ? ' and their RKCK progress restarts from 0' : ''}.` : `⬇️ ${esc(k.jabatan)} is already the lowest position, so there is no demotion. Promotion stays postponed.`)
+          : `⛔ <b>${esc(k.nama)}</b> will be <b>terminated</b> and set to Inactive.`);
+    };
+    f.karyawan_id.addEventListener('change', () => upd(true));
+    f.level.addEventListener('change', () => upd(false));
+    upd(true);
+  }
   dlg.showModal();
   dlg.querySelector('input,select')?.focus();
 }
@@ -497,12 +558,14 @@ async function del(type, id) {
   if (type === 'karyawan') {
     const n = db.izin.filter(i => i.karyawan_id === id).length;
     if (!confirm('Delete this employee?' + (n ? `\n(Their ${n} attendance records will be kept.)` : '') + '\n\nTip: if someone resigns, set their status to Inactive instead.')) return;
+  } else if (type === 'sp') {
+    if (!confirm('Delete this warning letter?\nNote: a demotion or termination it caused is NOT undone automatically. Fix the position or delete the termination manually if needed.')) return;
   } else if (type === 'pemecatan') {
     if (!confirm('Delete this termination record?\nThe employee will automatically become Active again.')) return;
   } else if (!confirm('Delete this record?')) return;
   const { error } = await sb.from(type).delete().eq('id', id);
   if (error) { alert('Could not delete: ' + error.message); return; }
-  if (type === 'karyawan' || type === 'pemecatan') await refresh(false);
+  if (type === 'karyawan' || type === 'pemecatan' || type === 'sp') await refresh(false);
   else { db[type] = db[type].filter(r => r.id !== id); VIEWS[state.tab].render(); }
   toast('Deleted');
 }
@@ -531,8 +594,8 @@ async function promote(id) {
 /* ---------- Tampilan ---------- */
 const state = {
   tab: 'dashboard',
-  q: { karyawan: '', restock: '', izin: '', pemecatan: '' },
-  f: { bulanP: '', jabatan: '', status: '', empR: '', bulanR: '', bulanI: '', jenis: '', statusI: '' }
+  q: { karyawan: '', restock: '', izin: '', pemecatan: '', sp: '' },
+  f: { spShow: 'active', bulanP: '', jabatan: '', status: '', empR: '', bulanR: '', bulanI: '', jenis: '', statusI: '' }
 };
 
 function show(tab) {
@@ -570,6 +633,15 @@ const VIEWS = {
           <div class="card stat"><div class="label">Restock RKCK</div><div class="val">${fmtNum(sumMonth(m))}</div><div class="sub">packs · ${fmtMonth(m)}</div></div>
           <div class="card stat"><div class="label">Attendance (permission/sick)</div><div class="val">${fmtNum(hariM)} <span style="font-size:15px;font-weight:500">${hariM === 1 ? 'day' : 'days'}</span></div><div class="sub">${pl(izinM.length, 'request')} · ${fmtMonth(m)}</div></div>
         </div>
+        ${(() => { const flag = db.karyawan.map(k => [k, attention(k)]).filter(x => x[1].length).sort((a, b) => b[1].length - a[1].length);
+          return `<div class="card" style="margin-top:12px;border-color:${flag.length ? 'var(--warn)' : 'var(--line)'}">
+            <h3>⚠️ Needs attention (${flag.length})</h3>
+            ${flag.length ? `<table><tbody>${flag.map(([k, why]) => `<tr><td><b>${esc(k.nama)}</b><div class="muted" style="font-size:12px">${esc(k.jabatan)}</div></td>
+              <td>${why.map(w => `<span class="badge ${/SP|no notice/.test(w) ? 'bad' : 'warn'}" style="margin:0 4px 4px 0">${esc(w)}</span>`).join('')}</td>
+              <td class="act"><button class="btn sm" onclick="showAbsences('${k.id}')">Absences</button> <button class="btn sm" onclick="openForm('sp');setTimeout(()=>{const f=$('#frm');if(f){f.karyawan_id.value='${k.id}';f.karyawan_id.dispatchEvent(new Event('change'))}},0)">Issue SP</button></td></tr>`).join('')}</tbody></table>`
+            : '<div class="muted">Nobody is over the limits 👍</div>'}
+            <p class="muted foot">Flagged when, in the last ${POLICY.windowDays} days: more than ${POLICY.maxAbsences} absences, more than ${POLICY.maxAbsenceDays} days absent, or any no-notice absence (leave is not counted), or when an SP is active.</p>
+          </div>`; })()}
         <div class="grid2">
           <div class="card"><h3>Absent today (${absen.length})</h3>
             ${absen.length ? `<table><tbody>${absen.map(i => `<tr><td><b>${esc(empName(i.karyawan_id))}</b><div class="muted" style="font-size:13px">${esc(emp(i.karyawan_id)?.jabatan || '')}</div></td><td><span class="badge">${esc(L(i.jenis))}</span></td><td class="muted" style="font-size:13px">until ${fmtDate(i.selesai)}</td></tr>`).join('')}</tbody></table>` : '<div class="muted">Everyone is in 👍</div>'}
@@ -609,9 +681,9 @@ const VIEWS = {
       const rows = this.rows(), y = today().slice(0, 4);
       $('#list').innerHTML = rows.length ? `<table><thead><tr><th>Name</th><th>Position</th><th>Start date</th><th>Phone</th><th>Status</th><th class="num">Total RKCK</th><th class="num">Absences</th><th></th></tr></thead>
         <tbody>${rows.map(k => `<tr>
-          <td><b>${esc(k.nama)}</b></td><td>${esc(k.jabatan)}</td>
+          <td><b>${esc(k.nama)}</b>${attention(k).length ? ` <span title="${esc(attention(k).join(' · '))}">⚠️</span>` : ''}</td><td>${esc(k.jabatan)}</td>
           <td>${fmtDate(k.tgl_masuk)}</td><td>${esc(k.hp || '-')}</td>
-          <td>${pecat(k.id) ? `<span class="badge bad" title="Terminated ${fmtDate(pecat(k.id).tanggal)}">Terminated</span>` : `<span class="badge ${k.status === 'Nonaktif' ? 'bad' : 'ok'}">${esc(L(k.status || 'Aktif'))}</span>`}</td>
+          <td>${pecat(k.id) ? `<span class="badge bad" title="Terminated ${fmtDate(pecat(k.id).tanggal)}">Terminated</span>` : `<span class="badge ${k.status === 'Nonaktif' ? 'bad' : 'ok'}">${esc(L(k.status || 'Aktif'))}</span>`} ${spBadge(spActive(k.id))}</td>
           <td class="num">${fmtNum(rkck(k.id).total)}</td>
           <td class="num">${(st => st.count ? `<button class="link" style="font-weight:700" onclick="showAbsences('${k.id}')">${st.count}x · ${pl(st.days, 'day')}</button><div class="muted" style="font-size:12px">${absBreakdown(st)}</div>` : '<span class="muted">-</span>')(absStats(k.id))}</td><td class="act">${actions('karyawan', k.id)}</td></tr>`).join('')}</tbody></table>
         <p class="muted foot">${pl(rows.length, 'employee')} shown</p>` : empty(db.karyawan.length ? 'Nothing matches the filter.' : 'No employees yet. Click “+ Add employee”.');
@@ -702,14 +774,14 @@ const VIEWS = {
           </div>
           ${list.length ? `<table><thead><tr><th>Name</th><th class="num">Restocks</th><th class="num">Total RKCK</th><th style="min-width:180px">Progress</th><th>Status</th><th></th></tr></thead>
           <tbody>${list.map(({ k, t }) => {
-            const ok = t.total >= TARGET_RKCK;
+            const ok = t.total >= TARGET_RKCK, hold = spActive(k.id);
             return `<tr>
-              <td><b>${esc(k.nama)}</b><div class="muted" style="font-size:12px">last restock: ${fmtDate(t.last)}</div></td>
+              <td><b>${esc(k.nama)}</b> ${spBadge(hold)}<div class="muted" style="font-size:12px">last restock: ${fmtDate(t.last)}</div></td>
               <td class="num">${t.count}x</td>
               <td class="num"><b>${fmtNum(t.total)}</b> <span class="muted">/ ${fmtNum(TARGET_RKCK)}</span></td>
               <td>${progressBar(t.total)}<div class="muted" style="font-size:12px;margin-top:4px">${pct(t.total)}%${ok ? '' : ` · ${fmtNum(TARGET_RKCK - t.total)} to go`}</div></td>
-              <td>${ok ? '<span class="badge ok">Eligible ✓</span>' : '<span class="badge warn">In progress</span>'}</td>
-              <td class="act">${ok ? `<button class="btn sm pri" onclick="promote('${k.id}')">Promote to ${esc(JABATAN_NAIK)}</button>` : `<button class="btn sm" onclick="state.f.empR='${k.id}';state.f.bulanR='';show('restock')">History</button>`}</td>
+              <td>${ok && hold ? `<span class="badge bad">Postponed</span><div class="muted" style="font-size:12px">SP until ${fmtDate(hold.berlaku_sampai)}</div>` : ok ? '<span class="badge ok">Eligible ✓</span>' : '<span class="badge warn">In progress</span>'}</td>
+              <td class="act">${ok && !hold ? `<button class="btn sm pri" onclick="promote('${k.id}')">Promote to ${esc(JABATAN_NAIK)}</button>` : `<button class="btn sm" onclick="state.f.empR='${k.id}';state.f.bulanR='';show('restock')">History</button>`}</td>
             </tr>`; }).join('')}</tbody></table>`
           : empty('No trainees yet. Add employees with the position “Trainee”.')}
         </div>
@@ -718,6 +790,54 @@ const VIEWS = {
     csv() {
       downloadCSV(`trainee-progress-${today()}.csv`, ['Name', 'Position', 'Restocks', 'Total RKCK packs', 'Target', 'Progress (%)', 'Status'],
         db.karyawan.filter(isTrainee).map(k => { const t = rkck(k.id); return [k.nama, k.jabatan, t.count, t.total, TARGET_RKCK, pct(t.total), t.total >= TARGET_RKCK ? 'Eligible' : 'In progress']; }));
+    }
+  },
+
+  sp: {
+    render() {
+      app.innerHTML = `${spReady ? '' : `<div class="card" style="margin-bottom:12px;border-color:var(--bad)"><b>Warnings (SP) is not set up yet.</b><p class="muted" style="margin:6px 0 0">Run the Warnings (SP) SQL in Supabase (SQL Editor), then click ↻ Refresh.</p></div>`}
+        <div class="toolbar">
+          <input class="grow" type="search" placeholder="Search name or reason…" value="${esc(state.q.sp)}" oninput="state.q.sp=this.value;VIEWS.sp.list()">
+          <select onchange="state.f.spShow=this.value;VIEWS.sp.list()">${[['active', 'Active only'], ['all', 'All (incl. expired)']].map(([v, l]) => `<option value="${v}" ${state.f.spShow === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+          <button class="btn" onclick="VIEWS.sp.csv()">Export CSV</button>
+          <button class="btn pri" onclick="openForm('sp')">+ Issue SP</button>
+        </div>
+        <div class="grid" id="sum" style="margin-bottom:12px"></div>
+        <div class="card tbl" id="list"></div>
+        <div class="card" style="margin-top:12px"><h3>Policy</h3>
+          <table><tbody>
+            <tr><td><span class="badge warn">SP1</span></td><td>Warning. Trainees with an active SP are not promoted to ${esc(JABATAN_NAIK)}.</td></tr>
+            <tr><td><span class="badge bad">SP2</span></td><td>Demotion by one level (e.g. Mechanic → Trainee, RKCK progress restarts).</td></tr>
+            <tr><td><span class="badge bad">SP3</span></td><td>Termination. The employee is added to Terminations and set to Inactive.</td></tr>
+          </tbody></table>
+          <p class="muted foot">Each SP stays active for ${POLICY.spDays} days. Target: at least 14 duty hours per week; each approved absence day lowers that week's target by 2 hours.</p>
+        </div>`;
+      this.list();
+    },
+    rows() {
+      const q = state.q.sp.toLowerCase(), t = today();
+      return db.sp.filter(x =>
+        (state.f.spShow === 'all' || x.berlaku_sampai >= t) &&
+        (!q || [empName(x.karyawan_id), x.alasan].join(' ').toLowerCase().includes(q))
+      ).sort((a, b) => (b.tanggal || '').localeCompare(a.tanggal || ''));
+    },
+    list() {
+      const rows = this.rows(), t = today(), act = db.sp.filter(x => x.berlaku_sampai >= t);
+      $('#sum').innerHTML = [1, 2, 3].map(l => `<div class="card stat"><div class="label">Active SP${l}</div><div class="val" style="color:${l > 1 ? 'var(--bad)' : 'var(--warn)'}">${act.filter(x => x.level == l).length}</div><div class="sub">${['warning', 'demotion', 'termination'][l - 1]}</div></div>`).join('');
+      $('#list').innerHTML = rows.length ? `<table><thead><tr><th>Date</th><th>Name</th><th>Level</th><th>Effect</th><th>Active until</th><th>Reason</th><th></th></tr></thead>
+        <tbody>${rows.map(x => `<tr>
+          <td style="white-space:nowrap">${fmtDate(x.tanggal)}</td>
+          <td><b>${esc(empName(x.karyawan_id))}</b><div class="muted" style="font-size:12px">${esc(emp(x.karyawan_id)?.jabatan || '')}</div></td>
+          <td><span class="badge ${x.level >= 2 ? 'bad' : 'warn'}">SP${x.level}</span></td>
+          <td>${x.level == 3 ? 'Terminated' : x.level == 2 ? (x.jabatan_sesudah && x.jabatan_sesudah !== x.jabatan_sebelum ? `${esc(x.jabatan_sebelum)} → ${esc(x.jabatan_sesudah)}` : 'No lower position') : 'Warning'}</td>
+          <td style="white-space:nowrap">${x.berlaku_sampai >= t ? fmtDate(x.berlaku_sampai) : `<span class="muted">expired ${fmtDate(x.berlaku_sampai)}</span>`}</td>
+          <td>${esc(x.alasan || '-')}</td><td class="act">${actions('sp', x.id)}</td></tr>`).join('')}</tbody></table>
+        <p class="muted foot">${pl(rows.length, 'record')} shown</p>`
+        : empty(db.sp.length ? 'Nothing matches the filter.' : 'No warning letters yet. Click “+ Issue SP”.');
+    },
+    csv() {
+      downloadCSV(`warnings-sp-${today()}.csv`, ['Date', 'Name', 'Level', 'Position before', 'Position after', 'Active until', 'Reason'],
+        this.rows().map(x => [x.tanggal, empName(x.karyawan_id), 'SP' + x.level, x.jabatan_sebelum, x.jabatan_sesudah, x.berlaku_sampai, x.alasan]));
     }
   },
 
