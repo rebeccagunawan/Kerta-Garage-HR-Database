@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>Kerta Garage · Data Karyawan</title>
+<title>Kerta Garage · HR Database</title>
 <link rel="icon" id="favicon">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
@@ -94,8 +94,8 @@ code{background:#2a2823;padding:1px 5px;border-radius:4px;font-size:13px}
 <div id="screen-setup" class="center" hidden>
   <div class="card auth">
     <img class="logo logo-big" alt="Kerta Garage">
-    <h1>Belum terhubung ke database</h1>
-    <p class="muted" id="setup-msg">Isi <code>SUPABASE_URL</code> dan <code>SUPABASE_KEY</code> di bagian atas &lt;script&gt; pada file <code>index.html</code>, lalu deploy ulang. Panduannya ada di README.</p>
+    <h1>Not connected to the database</h1>
+    <p class="muted" id="setup-msg">Fill in <code>SUPABASE_URL</code> and <code>SUPABASE_KEY</code> at the top of the &lt;script&gt; in <code>index.html</code>, then redeploy. See the README for details.</p>
   </div>
 </div>
 
@@ -104,12 +104,12 @@ code{background:#2a2823;padding:1px 5px;border-radius:4px;font-size:13px}
   <form class="card auth" id="loginForm">
     <img class="logo logo-big" alt="Kerta Garage">
     <div style="text-align:center"><h1 style="color:var(--pri-2)">Kerta Garage</h1>
-    <div class="muted" style="font-size:14px;margin-top:4px">Masuk dengan akun yang sudah dibuatkan admin.</div></div>
+    <div class="muted" style="font-size:14px;margin-top:4px">Sign in with the account your admin created for you.</div></div>
     <label>Username<input name="username" type="text" required autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
     <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
     <div class="err" id="loginErr"></div>
-    <button class="btn pri" type="submit">Masuk</button>
-    <div class="muted" style="font-size:13px;text-align:center">Lupa password? Hubungi admin untuk di-reset.</div>
+    <button class="btn pri" type="submit">Sign in</button>
+    <div class="muted" style="font-size:13px;text-align:center">Forgot your password? Ask an admin to reset it.</div>
   </form>
 </div>
 
@@ -118,21 +118,22 @@ code{background:#2a2823;padding:1px 5px;border-radius:4px;font-size:13px}
   <header>
     <div class="wrap">
       <div class="top">
-        <div class="brand"><img class="logo" alt="Kerta Garage"><h1>Kerta Garage<small>Data Karyawan & Inventaris</small></h1></div>
+        <div class="brand"><img class="logo" alt="Kerta Garage"><h1>Kerta Garage<small>HR & Inventory Database</small></h1></div>
         <div class="tools">
           <span class="who" id="who"></span>
-          <button class="btn sm" onclick="refresh(true)" title="Ambil data terbaru">↻ Muat ulang</button>
+          <button class="btn sm" onclick="refresh(true)" title="Load the latest data">↻ Refresh</button>
           <button class="btn sm" onclick="backup()">Backup</button>
-          <button class="btn sm" onclick="askNewPassword(false)">Ganti password</button>
-          <button class="btn sm" onclick="logout()">Keluar</button>
+          <button class="btn sm" onclick="askNewPassword(false)">Change password</button>
+          <button class="btn sm" onclick="logout()">Sign out</button>
         </div>
       </div>
       <nav>
-        <button data-tab="dashboard" class="active" onclick="show('dashboard')">Ringkasan</button>
-        <button data-tab="karyawan" onclick="show('karyawan')">Karyawan</button>
+        <button data-tab="dashboard" class="active" onclick="show('dashboard')">Overview</button>
+        <button data-tab="karyawan" onclick="show('karyawan')">Employees</button>
         <button data-tab="restock" onclick="show('restock')">Restock RKCK</button>
         <button data-tab="izin" onclick="show('izin')">Attendance</button>
-        <button data-tab="trainee" onclick="show('trainee')">Progres Trainee</button>
+        <button data-tab="trainee" onclick="show('trainee')">Trainee Progress</button>
+        <button data-tab="pemecatan" onclick="show('pemecatan')">Terminations</button>
       </nav>
     </div>
   </header>
@@ -168,6 +169,11 @@ const JENIS_IZIN = ['Sakit', 'Izin', 'Cuti', 'Tanpa Keterangan'];
 const STATUS_IZIN = ['Menunggu', 'Disetujui', 'Ditolak'];
 const JABATAN = ['Trainee', 'Mechanic', 'Human Resource Manager', 'Logistic Manager', 'Steering Committee',
   'Chief Operating Officer', 'Chief Financial Officer', 'Chief Executive Officer'];
+/* Values stored in the database stay in Indonesian; these are the English labels shown on screen */
+const LABEL = { 'Sakit': 'Sick', 'Izin': 'Permission', 'Cuti': 'Leave', 'Tanpa Keterangan': 'No notice',
+  'Menunggu': 'Pending', 'Disetujui': 'Approved', 'Ditolak': 'Rejected', 'Aktif': 'Active', 'Nonaktif': 'Inactive' };
+const L = v => LABEL[v] || v;
+const pl = (n, one, many) => `${Number(n || 0).toLocaleString('en-US')} ${n === 1 ? one : (many || one + 's')}`;
 const jabOrder = j => { const i = JABATAN.indexOf(j); return i < 0 ? 99 : i; };
 
 /* Target naik jabatan trainee → mechanic (ubah di sini kalau aturannya berubah) */
@@ -178,20 +184,21 @@ const JABATAN_NAIK = 'Mechanic';      // jabatan baru setelah naik
 const $ = s => document.querySelector(s);
 const app = $('#app');
 const dlg = $('#dlg');
-let db = { karyawan: [], restock: [], izin: [] };
+let db = { karyawan: [], restock: [], izin: [], pemecatan: [] };
+let pecatReady = true;
 let sb = null, currentUser = null, lastLoad = 0;
 const authHashType = new URLSearchParams(location.hash.slice(1)).get('type');
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 const thisMonth = () => today().slice(0, 7);
-const fmtDate = d => d ? new Date(d + 'T00:00:00').toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '-';
-const fmtMonth = m => new Date(m + '-01T00:00:00').toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
-const fmtNum = n => Number(n || 0).toLocaleString('id-ID');
+const fmtDate = d => d ? new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '-';
+const fmtMonth = m => new Date(m + '-01T00:00:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+const fmtNum = n => Number(n || 0).toLocaleString('en-US');
 const days = (a, b) => Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 86400000) + 1;
 const byName = (a, b) => (a.nama || '').localeCompare(b.nama || '', 'id');
 const emp = id => id ? db.karyawan.find(k => k.id === id) : null;
-const empName = id => emp(id)?.nama || '(sudah dihapus)';
+const empName = id => emp(id)?.nama || '(deleted)';
 
 function monthRange(m) {
   const [y, mo] = m.split('-').map(Number);
@@ -204,6 +211,8 @@ function clampDays(i, from, to) {
 }
 const izinValid = i => i.status !== 'Ditolak';
 const hasCol = c => db.karyawan.some(k => c in k);
+const pecat = id => db.pemecatan.filter(x => x.karyawan_id === id).sort((a, b) => b.tanggal.localeCompare(a.tanggal))[0];
+const izinCount = id => db.izin.filter(i => i.karyawan_id === id && izinValid(i)).length;
 const promoted = () => db.karyawan.filter(k => k.tgl_mechanic).sort((a, b) => b.tgl_mechanic.localeCompare(a.tgl_mechanic));
 const isTrainee = k => JABATAN_TRAINEE.test(k.jabatan || '') && k.status !== 'Nonaktif';
 function rkck(id) {
@@ -223,11 +232,11 @@ function izinDaysYear(id, y) {
 }
 function opts(arr, sel, placeholder) {
   return (placeholder != null ? `<option value="">${esc(placeholder)}</option>` : '') +
-    arr.map(o => `<option value="${esc(o)}" ${o === sel ? 'selected' : ''}>${esc(o)}</option>`).join('');
+    arr.map(o => `<option value="${esc(o)}" ${o === sel ? 'selected' : ''}>${esc(L(o))}</option>`).join('');
 }
 const empty = msg => `<div class="empty">${msg}</div>`;
-const actions = (type, id) => `<button class="btn sm" onclick="openForm('${type}','${id}')">Edit</button> <button class="btn sm danger" onclick="del('${type}','${id}')">Hapus</button>`;
-const izinBadge = s => `<span class="badge ${s === 'Disetujui' ? 'ok' : s === 'Ditolak' ? 'bad' : 'warn'}">${esc(s || 'Menunggu')}</span>`;
+const actions = (type, id) => `<button class="btn sm" onclick="openForm('${type}','${id}')">Edit</button> <button class="btn sm danger" onclick="del('${type}','${id}')">Delete</button>`;
+const izinBadge = s => `<span class="badge ${s === 'Disetujui' ? 'ok' : s === 'Ditolak' ? 'bad' : 'warn'}">${esc(L(s || 'Menunggu'))}</span>`;
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), msg.length > 40 ? 5000 : 2000); }
 
@@ -241,7 +250,7 @@ function downloadCSV(name, headers, rows) {
   const q = v => { const s = String(v ?? ''); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   download(name, '﻿' + [headers, ...rows].map(r => r.map(q).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
 }
-function backup() { download(`backup-data-karyawan-${today()}.json`, JSON.stringify(db, null, 2), 'application/json'); toast('Backup diunduh'); }
+function backup() { download(`backup-kerta-garage-${today()}.json`, JSON.stringify(db, null, 2), 'application/json'); toast('Backup downloaded'); }
 
 /* ---------- Layar ---------- */
 function screen(name) {
@@ -249,7 +258,7 @@ function screen(name) {
 }
 
 /* ---------- Database ---------- */
-const ORDER = { karyawan: 'nama', restock: 'tanggal', izin: 'mulai' };
+const ORDER = { karyawan: 'nama', restock: 'tanggal', izin: 'mulai', pemecatan: 'tanggal' };
 
 async function fetchAll(table) {
   const out = [], size = 1000;
@@ -266,14 +275,17 @@ async function fetchAll(table) {
 
 async function refresh(manual) {
   try {
-    const [karyawan, restock, izin] = await Promise.all(['karyawan', 'restock', 'izin'].map(fetchAll));
-    db = { karyawan, restock, izin };
+    const [karyawan, restock, izin, pemecatan] = await Promise.all([
+      fetchAll('karyawan'), fetchAll('restock'), fetchAll('izin'),
+      fetchAll('pemecatan').then(r => { pecatReady = true; return r; }).catch(() => { pecatReady = false; return []; })
+    ]);
+    db = { karyawan, restock, izin, pemecatan };
     lastLoad = Date.now();
     VIEWS[state.tab].render();
-    if (manual) toast('Data terbaru dimuat');
+    if (manual) toast('Latest data loaded');
   } catch (e) {
     console.error(e);
-    app.innerHTML = `<div class="card"><b>Gagal memuat data.</b><p class="muted">${esc(e.message || e)}</p><p class="muted">Pastikan file <code>schema.sql</code> sudah dijalankan di Supabase.</p><button class="btn" onclick="refresh(true)">Coba lagi</button></div>`;
+    app.innerHTML = `<div class="card"><b>Couldn't load the data.</b><p class="muted">${esc(e.message || e)}</p><p class="muted">Make sure <code>schema.sql</code> has been run in Supabase.</p><button class="btn" onclick="refresh(true)">Try again</button></div>`;
   }
 }
 
@@ -283,58 +295,58 @@ window.addEventListener('focus', () => { if (currentUser && !dlg.open && Date.no
 /* ---------- Login ---------- */
 function friendlyAuthError(e) {
   const m = (e && e.message) || String(e);
-  if (/invalid login credentials/i.test(m)) return 'Username atau password salah.';
-  if (/email not confirmed/i.test(m)) return 'Email belum dikonfirmasi.';
-  if (/rate limit|too many/i.test(m)) return 'Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.';
-  if (/should be at least|weak/i.test(m)) return 'Password terlalu lemah. Pakai minimal 8 karakter.';
-  if (/different from the old/i.test(m)) return 'Password baru harus berbeda dari yang lama.';
+  if (/invalid login credentials/i.test(m)) return 'Wrong username or password.';
+  if (/email not confirmed/i.test(m)) return 'This account has not been confirmed yet.';
+  if (/rate limit|too many/i.test(m)) return 'Too many attempts. Please wait a moment and try again.';
+  if (/should be at least|weak/i.test(m)) return 'Password is too weak. Use at least 8 characters.';
+  if (/different from the old/i.test(m)) return 'The new password must be different from the old one.';
   return m;
 }
 
 $('#loginForm').onsubmit = async e => {
   e.preventDefault();
   const f = new FormData(e.target), btn = e.target.querySelector('button[type=submit]');
-  $('#loginErr').textContent = ''; btn.disabled = true; btn.textContent = 'Memproses…';
+  $('#loginErr').textContent = ''; btn.disabled = true; btn.textContent = 'Signing in…';
   const { error } = await sb.auth.signInWithPassword({ email: toEmail(f.get('username')), password: f.get('password') });
-  btn.disabled = false; btn.textContent = 'Masuk';
+  btn.disabled = false; btn.textContent = 'Sign in';
   if (error) $('#loginErr').textContent = friendlyAuthError(error);
 };
 
 async function forgotPassword() {
   const email = $('#loginForm [name=email]').value.trim();
-  if (!email) { $('#loginErr').textContent = 'Isi email dulu, lalu klik "Lupa password?" lagi.'; return; }
+  if (!email) { $('#loginErr').textContent = 'Enter your email first, then click "Forgot password?" again.'; return; }
   const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
   $('#loginErr').textContent = '';
   if (error) $('#loginErr').textContent = friendlyAuthError(error);
-  else alert('Jika email terdaftar, link untuk membuat password baru sudah dikirim. Cek inbox/spam.');
+  else alert('If the email is registered, a reset link has been sent. Check your inbox or spam folder.');
 }
 
 function askNewPassword(required) {
   dlg.innerHTML = `<form id="pwForm">
-    <div class="dlg-h">${required ? 'Buat password baru' : 'Ganti password'}</div>
+    <div class="dlg-h">${required ? 'Create a new password' : 'Change password'}</div>
     <div class="dlg-b">
-      <label>Password baru (min. 8 karakter)<input name="p1" type="password" minlength="8" required autocomplete="new-password"></label>
-      <label>Ulangi password baru<input name="p2" type="password" minlength="8" required autocomplete="new-password"></label>
+      <label>New password (min. 8 characters)<input name="p1" type="password" minlength="8" required autocomplete="new-password"></label>
+      <label>Confirm new password<input name="p2" type="password" minlength="8" required autocomplete="new-password"></label>
       <div class="err" id="pwErr"></div>
     </div>
-    <div class="dlg-f">${required ? '' : '<button type="button" class="btn" onclick="dlg.close()">Batal</button>'}<button class="btn pri" type="submit">Simpan password</button></div>
+    <div class="dlg-f">${required ? '' : '<button type="button" class="btn" onclick="dlg.close()">Cancel</button>'}<button class="btn pri" type="submit">Save password</button></div>
   </form>`;
   $('#pwForm').onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(e.target);
-    if (f.get('p1') !== f.get('p2')) { $('#pwErr').textContent = 'Kedua password tidak sama.'; return; }
+    if (f.get('p1') !== f.get('p2')) { $('#pwErr').textContent = 'The passwords do not match.'; return; }
     const btn = e.target.querySelector('button[type=submit]'); btn.disabled = true;
     const { error } = await sb.auth.updateUser({ password: f.get('p1') });
     btn.disabled = false;
     if (error) { $('#pwErr').textContent = friendlyAuthError(error); return; }
-    dlg.close(); toast('Password tersimpan');
+    dlg.close(); toast('Password saved');
   };
   dlg.oncancel = required ? (e => e.preventDefault()) : null;
   dlg.showModal();
 }
 
 async function logout() {
-  if (!confirm('Keluar dari akun ini?')) return;
+  if (!confirm('Sign out of this account?')) return;
   await sb.auth.signOut();
 }
 
@@ -342,37 +354,41 @@ let needPassword = authHashType === 'invite' || authHashType === 'recovery';
 function handleSession(session) {
   const user = session?.user || null;
   if (!user) {
-    currentUser = null; db = { karyawan: [], restock: [], izin: [] };
+    currentUser = null; db = { karyawan: [], restock: [], izin: [], pemecatan: [] };
     screen('auth'); return;
   }
   if (currentUser?.id === user.id) return; // token refresh, dll.
   currentUser = user;
   $('#who').textContent = toUsername(user.email);
   screen('app');
-  app.innerHTML = '<div class="empty">Memuat data…</div>';
+  app.innerHTML = '<div class="empty">Loading data…</div>';
   refresh(false);
   if (needPassword) { needPassword = false; history.replaceState(null, '', location.pathname); askNewPassword(true); }
 }
 
 /* ---------- Form tambah / edit ---------- */
 const SCHEMA = {
-  karyawan: { title: 'Karyawan', fields: [
-    { k: 'nama', l: 'Nama lengkap', req: 1 },
-    { k: 'jabatan', l: 'Jabatan', t: 'select', opt: JABATAN, req: 1 },
-    { k: 'tgl_masuk', l: 'Tanggal masuk kerja', t: 'date' },
-    { k: 'hp', l: 'No. HP', t: 'tel' },
+  karyawan: { title: 'Employee', fields: [
+    { k: 'nama', l: 'Full name', req: 1 },
+    { k: 'jabatan', l: 'Position', t: 'select', opt: JABATAN, req: 1 },
+    { k: 'tgl_masuk', l: 'Start date', t: 'date' },
+    { k: 'hp', l: 'Phone number', t: 'tel' },
     { k: 'status', l: 'Status', t: 'select', opt: ['Aktif', 'Nonaktif'], def: 'Aktif' },
-    { k: 'tgl_mechanic', l: 'Tanggal naik Mechanic (terisi otomatis)', t: 'date', col: 1 } ] },
+    { k: 'tgl_mechanic', l: 'Promoted to Mechanic on (filled automatically)', t: 'date', col: 1 } ] },
   restock: { title: 'Restock RKCK', fields: [
-    { k: 'tanggal', l: 'Tanggal restock', t: 'date', req: 1, def: today },
-    { k: 'jumlah', l: 'Jumlah paket RKCK (Repair Kit + Cleaning Kit)', t: 'number', req: 1 },
-    { k: 'petugas', l: 'Karyawan yang restock', t: 'emp', req: 1 } ] },
-  izin: { title: 'Attendance', fields: [
-    { k: 'karyawan_id', l: 'Karyawan', t: 'emp', req: 1 },
-    { k: 'jenis', l: 'Jenis', t: 'select', opt: JENIS_IZIN, req: 1 },
-    { k: 'mulai', l: 'Dari tanggal', t: 'date', req: 1, def: today },
-    { k: 'selesai', l: 'Sampai tanggal', t: 'date', req: 1, def: today },
-    { k: 'alasan', l: 'Alasan / keterangan', t: 'textarea' },
+    { k: 'tanggal', l: 'Restock date', t: 'date', req: 1, def: today },
+    { k: 'jumlah', l: 'RKCK packs (Repair Kit + Cleaning Kit)', t: 'number', req: 1 },
+    { k: 'petugas', l: 'Restocked by', t: 'emp', req: 1 } ] },
+  pemecatan: { title: 'Termination', fields: [
+    { k: 'karyawan_id', l: 'Employee', t: 'emp', req: 1 },
+    { k: 'tanggal', l: 'Termination date', t: 'date', req: 1, def: today },
+    { k: 'alasan', l: 'Reason', t: 'textarea' } ] },
+  izin: { title: 'Absence', fields: [
+    { k: 'karyawan_id', l: 'Employee', t: 'emp', req: 1 },
+    { k: 'jenis', l: 'Type', t: 'select', opt: JENIS_IZIN, req: 1 },
+    { k: 'mulai', l: 'From', t: 'date', req: 1, def: today },
+    { k: 'selesai', l: 'To', t: 'date', req: 1, def: today },
+    { k: 'alasan', l: 'Reason / notes', t: 'textarea' },
     { k: 'status', l: 'Status', t: 'select', opt: STATUS_IZIN, def: 'Menunggu' } ] }
 };
 
@@ -383,17 +399,18 @@ function uniqOpts(field) {
 function openForm(type, id) {
   const sc = SCHEMA[type];
   const rec = id ? db[type].find(r => r.id === id) : null;
-  if ((type === 'izin' || type === 'restock') && !db.karyawan.length) { alert('Tambahkan data karyawan dulu.'); return; }
+  if (type === 'pemecatan' && !pecatReady) { alert('Run the Terminations SQL in Supabase first.'); return; }
+  if (type !== 'karyawan' && !db.karyawan.length) { alert('Add an employee first.'); return; }
   const body = sc.fields.filter(f => !f.col || hasCol(f.k)).map(f => {
     const v = rec ? (rec[f.k] ?? '') : ((typeof f.def === 'function' ? f.def() : f.def) ?? '');
     const req = f.req ? 'required' : '';
     let input;
     if (f.t === 'select') {
       const list = !v || f.opt.includes(v) ? f.opt : [...f.opt, v];
-      input = `<select name="${f.k}" ${req}>${opts(list, v, v ? null : '— pilih —')}</select>`;
+      input = `<select name="${f.k}" ${req}>${opts(list, v, v ? null : '— select —')}</select>`;
     } else if (f.t === 'emp') {
       const list = db.karyawan.filter(k => k.status !== 'Nonaktif' || k.id === v).sort(byName);
-      input = `<select name="${f.k}" ${req}><option value="">— pilih —</option>${list.map(k => `<option value="${k.id}" ${k.id === v ? 'selected' : ''}>${esc(k.nama)} · ${esc(k.jabatan)}</option>`).join('')}</select>`;
+      input = `<select name="${f.k}" ${req}><option value="">— select —</option>${list.map(k => `<option value="${k.id}" ${k.id === v ? 'selected' : ''}>${esc(k.nama)} · ${esc(k.jabatan)}</option>`).join('')}</select>`;
     } else if (f.t === 'textarea') {
       input = `<textarea name="${f.k}">${esc(v)}</textarea>`;
     } else {
@@ -404,38 +421,43 @@ function openForm(type, id) {
 
   dlg.oncancel = null;
   dlg.innerHTML = `<form id="frm">
-    <div class="dlg-h">${rec ? 'Edit' : 'Tambah'} ${sc.title}</div>
+    <div class="dlg-h">${rec ? 'Edit' : 'Add'} ${sc.title}</div>
     <div class="dlg-b">${body}
     </div>
-    <div class="dlg-f"><button type="button" class="btn" onclick="dlg.close()">Batal</button><button type="submit" class="btn pri">Simpan</button></div>
+    <div class="dlg-f"><button type="button" class="btn" onclick="dlg.close()">Cancel</button><button type="submit" class="btn pri">Save</button></div>
   </form>`;
 
   $('#frm').onsubmit = async e => {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(e.target));
     for (const k in data) { data[k] = String(data[k]).trim(); if (data[k] === '') data[k] = null; }
-    if (type === 'izin' && data.selesai < data.mulai) { alert('Tanggal selesai tidak boleh sebelum tanggal mulai.'); return; }
+    if (type === 'izin' && data.selesai < data.mulai) { alert('The end date cannot be before the start date.'); return; }
     if (type === 'restock') { data.jumlah = Number(data.jumlah); data.kit = KIT; }
 
     const btn = e.target.querySelector('button[type=submit]');
-    btn.disabled = true; btn.textContent = 'Menyimpan…';
+    btn.disabled = true; btn.textContent = 'Saving…';
     const q = rec ? sb.from(type).update(data).eq('id', rec.id) : sb.from(type).insert(data);
     const { data: saved, error } = await q.select().single();
-    btn.disabled = false; btn.textContent = 'Simpan';
-    if (error) { alert('Gagal menyimpan: ' + error.message); return; }
+    btn.disabled = false; btn.textContent = 'Save';
+    if (error) { alert('Could not save: ' + error.message); return; }
 
+    if (type === 'pemecatan') {
+      dlg.close(); await refresh(false);
+      toast(`${empName(saved.karyawan_id)} recorded as terminated and set to Inactive`);
+      return;
+    }
     if (type === 'restock') {
       // Database otomatis menaikkan Trainee jadi Mechanic kalau total RKCK ≥ target
       const before = emp(saved.petugas)?.jabatan;
       dlg.close(); await refresh(false);
       const k = emp(saved.petugas);
       if (k && before !== k.jabatan) celebrate(k);
-      else toast('Tersimpan');
+      else toast('Saved');
       return;
     }
     const idx = db[type].findIndex(r => r.id === saved.id);
     if (idx >= 0) db[type][idx] = saved; else db[type].push(saved);
-    dlg.close(); VIEWS[state.tab].render(); toast('Tersimpan');
+    dlg.close(); VIEWS[state.tab].render(); toast('Saved');
   };
   dlg.showModal();
   dlg.querySelector('input,select')?.focus();
@@ -444,13 +466,15 @@ function openForm(type, id) {
 async function del(type, id) {
   if (type === 'karyawan') {
     const n = db.izin.filter(i => i.karyawan_id === id).length;
-    if (!confirm('Hapus karyawan ini?' + (n ? `\n(${n} data izin miliknya tetap disimpan.)` : '') + '\n\nTips: kalau karyawan resign, lebih baik ubah statusnya jadi Nonaktif.')) return;
-  } else if (!confirm('Hapus data ini?')) return;
+    if (!confirm('Delete this employee?' + (n ? `\n(Their ${n} attendance records will be kept.)` : '') + '\n\nTip: if someone resigns, set their status to Inactive instead.')) return;
+  } else if (type === 'pemecatan') {
+    if (!confirm('Delete this termination record?\nThe employee will automatically become Active again.')) return;
+  } else if (!confirm('Delete this record?')) return;
   const { error } = await sb.from(type).delete().eq('id', id);
-  if (error) { alert('Gagal menghapus: ' + error.message); return; }
-  if (type === 'karyawan') await refresh(false);
+  if (error) { alert('Could not delete: ' + error.message); return; }
+  if (type === 'karyawan' || type === 'pemecatan') await refresh(false);
   else { db[type] = db[type].filter(r => r.id !== id); VIEWS[state.tab].render(); }
-  toast('Dihapus');
+  toast('Deleted');
 }
 
 function celebrate(k) {
@@ -458,27 +482,27 @@ function celebrate(k) {
   dlg.oncancel = null;
   dlg.innerHTML = `<div style="text-align:center;padding:28px 24px">
     <div style="font-size:54px;line-height:1">🎉</div>
-    <h2 style="margin:14px 0 6px;color:var(--pri-2);font-size:22px">${esc(k.nama)} naik jadi ${esc(k.jabatan)}!</h2>
-    <p class="muted" style="margin:0 0 4px">Total restock <b style="color:var(--text)">${fmtNum(t.total)} RKCK</b> (target ${fmtNum(TARGET_RKCK)})</p>
-    <p class="muted" style="margin:0 0 20px">Tanggal naik: <b style="color:var(--text)">${fmtDate(k.tgl_mechanic || t.last || today())}</b></p>
-    <button class="btn pri" onclick="dlg.close()">Mantap 👍</button></div>`;
+    <h2 style="margin:14px 0 6px;color:var(--pri-2);font-size:22px">${esc(k.nama)} is now a ${esc(k.jabatan)}!</h2>
+    <p class="muted" style="margin:0 0 4px">Total restocks <b style="color:var(--text)">${fmtNum(t.total)} RKCK</b> (target ${fmtNum(TARGET_RKCK)})</p>
+    <p class="muted" style="margin:0 0 20px">Promoted on <b style="color:var(--text)">${fmtDate(k.tgl_mechanic || t.last || today())}</b></p>
+    <button class="btn pri" onclick="dlg.close()">Awesome 👍</button></div>`;
   dlg.showModal();
 }
 
 async function promote(id) {
   const k = emp(id); if (!k) return;
-  if (!confirm(`Naikkan ${k.nama} dari "${k.jabatan}" menjadi "${JABATAN_NAIK}"?`)) return;
+  if (!confirm(`Promote ${k.nama} from "${k.jabatan}" to "${JABATAN_NAIK}"?`)) return;
   const upd = { jabatan: JABATAN_NAIK }; if (hasCol('tgl_mechanic')) upd.tgl_mechanic = today();
   const { data, error } = await sb.from('karyawan').update(upd).eq('id', id).select().single();
-  if (error) { alert('Gagal: ' + error.message); return; }
+  if (error) { alert('Failed: ' + error.message); return; }
   Object.assign(k, data); VIEWS[state.tab].render(); celebrate(k);
 }
 
 /* ---------- Tampilan ---------- */
 const state = {
   tab: 'dashboard',
-  q: { karyawan: '', restock: '', izin: '' },
-  f: { jabatan: '', status: '', empR: '', bulanR: '', bulanI: thisMonth(), jenis: '', statusI: '' }
+  q: { karyawan: '', restock: '', izin: '', pemecatan: '' },
+  f: { bulanP: '', jabatan: '', status: '', empR: '', bulanR: '', bulanI: thisMonth(), jenis: '', statusI: '' }
 };
 
 function show(tab) {
@@ -509,23 +533,23 @@ const VIEWS = {
       const isEmpty = !db.karyawan.length && !db.restock.length && !db.izin.length;
 
       app.innerHTML = `
-        ${isEmpty ? `<div class="card" style="margin-bottom:12px">Belum ada data. Mulai dengan menambahkan karyawan di menu <b>Karyawan</b>.</div>` : ''}
+        ${isEmpty ? `<div class="card" style="margin-bottom:12px">No data yet. Start by adding employees in the <b>Employees</b> tab.</div>` : ''}
         <div class="grid">
-          <div class="card stat"><div class="label">Karyawan aktif</div><div class="val">${fmtNum(aktif.length)}</div><div class="sub">dari ${fmtNum(db.karyawan.length)} total</div></div>
-          <div class="card stat" style="cursor:pointer" onclick="show('trainee')"><div class="label">Naik ke ${esc(JABATAN_NAIK)} bulan ini</div><div class="val">${promoted().filter(k => k.tgl_mechanic.startsWith(m)).length}</div><div class="sub">${trainees.length} trainee masih proses · lihat progres →</div></div>
-          <div class="card stat"><div class="label">Restock RKCK</div><div class="val">${fmtNum(sumMonth(m))}</div><div class="sub">paket · ${fmtMonth(m)}</div></div>
-          <div class="card stat"><div class="label">Attendance (izin/sakit)</div><div class="val">${fmtNum(hariM)} <span style="font-size:15px;font-weight:500">hari</span></div><div class="sub">${izinM.length} pengajuan · ${fmtMonth(m)}</div></div>
+          <div class="card stat"><div class="label">Active employees</div><div class="val">${fmtNum(aktif.length)}</div><div class="sub">of ${fmtNum(db.karyawan.length)} total</div></div>
+          <div class="card stat" style="cursor:pointer" onclick="show('trainee')"><div class="label">Promoted to ${esc(JABATAN_NAIK)} this month</div><div class="val">${promoted().filter(k => k.tgl_mechanic.startsWith(m)).length}</div><div class="sub">${pl(trainees.length, 'trainee')} in progress · view progress →</div></div>
+          <div class="card stat"><div class="label">Restock RKCK</div><div class="val">${fmtNum(sumMonth(m))}</div><div class="sub">packs · ${fmtMonth(m)}</div></div>
+          <div class="card stat"><div class="label">Attendance (permission/sick)</div><div class="val">${fmtNum(hariM)} <span style="font-size:15px;font-weight:500">${hariM === 1 ? 'day' : 'days'}</span></div><div class="sub">${pl(izinM.length, 'request')} · ${fmtMonth(m)}</div></div>
         </div>
         <div class="grid2">
-          <div class="card"><h3>Tidak masuk hari ini (${absen.length})</h3>
-            ${absen.length ? `<table><tbody>${absen.map(i => `<tr><td><b>${esc(empName(i.karyawan_id))}</b><div class="muted" style="font-size:13px">${esc(emp(i.karyawan_id)?.jabatan || '')}</div></td><td><span class="badge">${esc(i.jenis)}</span></td><td class="muted" style="font-size:13px">s/d ${fmtDate(i.selesai)}</td></tr>`).join('')}</tbody></table>` : '<div class="muted">Semua masuk 👍</div>'}
+          <div class="card"><h3>Absent today (${absen.length})</h3>
+            ${absen.length ? `<table><tbody>${absen.map(i => `<tr><td><b>${esc(empName(i.karyawan_id))}</b><div class="muted" style="font-size:13px">${esc(emp(i.karyawan_id)?.jabatan || '')}</div></td><td><span class="badge">${esc(L(i.jenis))}</span></td><td class="muted" style="font-size:13px">until ${fmtDate(i.selesai)}</td></tr>`).join('')}</tbody></table>` : '<div class="muted">Everyone is in 👍</div>'}
           </div>
-          <div class="card"><h3>Karyawan aktif per jabatan</h3>
-            ${jabRows.length ? `<table><tbody>${jabRows.map(([j, n]) => `<tr><td>${esc(j)}</td><td class="num"><b>${n}</b></td></tr>`).join('')}</tbody></table>` : '<div class="muted">Belum ada data.</div>'}
+          <div class="card"><h3>Active employees by position</h3>
+            ${jabRows.length ? `<table><tbody>${jabRows.map(([j, n]) => `<tr><td>${esc(j)}</td><td class="num"><b>${n}</b></td></tr>`).join('')}</tbody></table>` : '<div class="muted">No data yet.</div>'}
           </div>
         </div>
-        <div class="card tbl" style="margin-top:12px"><h3>Restock RKCK 6 bulan terakhir (paket)</h3>
-          <table><thead><tr><th>Bulan</th><th class="num">Paket RKCK</th></tr></thead>
+        <div class="card tbl" style="margin-top:12px"><h3>RKCK restocks, last 6 months (packs)</h3>
+          <table><thead><tr><th>Month</th><th class="num">RKCK packs</th></tr></thead>
           <tbody>${months.map(mm => `<tr><td>${fmtMonth(mm)}</td><td class="num">${fmtNum(sumMonth(mm))}</td></tr>`).join('')}</tbody></table>
         </div>`;
     }
@@ -535,11 +559,11 @@ const VIEWS = {
     render() {
       const jab = [...new Set([...JABATAN, ...db.karyawan.map(k => k.jabatan).filter(Boolean)])].sort((a, b) => jabOrder(a) - jabOrder(b));
       app.innerHTML = `<div class="toolbar">
-          <input class="grow" type="search" placeholder="Cari nama, jabatan, HP…" value="${esc(state.q.karyawan)}" oninput="state.q.karyawan=this.value;VIEWS.karyawan.list()">
-          <select onchange="state.f.jabatan=this.value;VIEWS.karyawan.list()">${opts(jab, state.f.jabatan, 'Semua jabatan')}</select>
-          <select onchange="state.f.status=this.value;VIEWS.karyawan.list()">${opts(['Aktif', 'Nonaktif'], state.f.status, 'Semua status')}</select>
+          <input class="grow" type="search" placeholder="Search name, position, phone…" value="${esc(state.q.karyawan)}" oninput="state.q.karyawan=this.value;VIEWS.karyawan.list()">
+          <select onchange="state.f.jabatan=this.value;VIEWS.karyawan.list()">${opts(jab, state.f.jabatan, 'All positions')}</select>
+          <select onchange="state.f.status=this.value;VIEWS.karyawan.list()">${opts(['Aktif', 'Nonaktif'], state.f.status, 'All statuses')}</select>
           <button class="btn" onclick="VIEWS.karyawan.csv()">Export CSV</button>
-          <button class="btn pri" onclick="openForm('karyawan')">+ Tambah karyawan</button>
+          <button class="btn pri" onclick="openForm('karyawan')">+ Add employee</button>
         </div><div class="card tbl" id="list"></div>`;
       this.list();
     },
@@ -553,18 +577,19 @@ const VIEWS = {
     },
     list() {
       const rows = this.rows(), y = today().slice(0, 4);
-      $('#list').innerHTML = rows.length ? `<table><thead><tr><th>Nama</th><th>Jabatan</th><th>Tgl masuk</th><th>No. HP</th><th>Status</th><th class="num">Total RKCK</th><th class="num">Izin ${y}</th><th></th></tr></thead>
+      $('#list').innerHTML = rows.length ? `<table><thead><tr><th>Name</th><th>Position</th><th>Start date</th><th>Phone</th><th>Status</th><th class="num">Total RKCK</th><th class="num">Absences</th><th></th></tr></thead>
         <tbody>${rows.map(k => `<tr>
           <td><b>${esc(k.nama)}</b></td><td>${esc(k.jabatan)}</td>
           <td>${fmtDate(k.tgl_masuk)}</td><td>${esc(k.hp || '-')}</td>
-          <td><span class="badge ${k.status === 'Nonaktif' ? 'bad' : 'ok'}">${esc(k.status || 'Aktif')}</span></td>
-          <td class="num">${fmtNum(rkck(k.id).total)}</td><td class="num">${izinDaysYear(k.id, y)} hari</td><td class="act">${actions('karyawan', k.id)}</td></tr>`).join('')}</tbody></table>
-        <p class="muted foot">${rows.length} karyawan ditampilkan</p>` : empty(db.karyawan.length ? 'Tidak ada yang cocok dengan filter.' : 'Belum ada data karyawan. Klik “+ Tambah karyawan”.');
+          <td>${pecat(k.id) ? `<span class="badge bad" title="Terminated ${fmtDate(pecat(k.id).tanggal)}">Terminated</span>` : `<span class="badge ${k.status === 'Nonaktif' ? 'bad' : 'ok'}">${esc(L(k.status || 'Aktif'))}</span>`}</td>
+          <td class="num">${fmtNum(rkck(k.id).total)}</td>
+          <td class="num"><b>${izinCount(k.id)}x</b><div class="muted" style="font-size:12px">${pl(izinDaysYear(k.id, y), 'day')} in ${y}</div></td><td class="act">${actions('karyawan', k.id)}</td></tr>`).join('')}</tbody></table>
+        <p class="muted foot">${pl(rows.length, 'employee')} shown</p>` : empty(db.karyawan.length ? 'Nothing matches the filter.' : 'No employees yet. Click “+ Add employee”.');
     },
     csv() {
       const y = today().slice(0, 4);
-      downloadCSV(`karyawan-${today()}.csv`, ['Nama', 'Jabatan', 'Tanggal masuk', 'No HP', 'Status', 'Total RKCK', `Izin ${y} (hari)`],
-        this.rows().map(k => [k.nama, k.jabatan, k.tgl_masuk, k.hp, k.status || 'Aktif', rkck(k.id).total, izinDaysYear(k.id, y)]));
+      downloadCSV(`employees-${today()}.csv`, ['Name', 'Position', 'Start date', 'Phone', 'Status', 'Total RKCK', 'Absences (times)', `Absence days ${y}`],
+        this.rows().map(k => [k.nama, k.jabatan, k.tgl_masuk, k.hp, pecat(k.id) ? 'Terminated' : L(k.status || 'Aktif'), rkck(k.id).total, izinCount(k.id), izinDaysYear(k.id, y)]));
     }
   },
 
@@ -572,11 +597,11 @@ const VIEWS = {
     render() {
       const list = db.karyawan.slice().sort(byName);
       app.innerHTML = `<div class="toolbar">
-          <input class="grow" type="search" placeholder="Cari nama karyawan…" value="${esc(state.q.restock)}" oninput="state.q.restock=this.value;VIEWS.restock.list()">
-          <select onchange="state.f.empR=this.value;VIEWS.restock.list()"><option value="">Semua karyawan</option>${list.map(k => `<option value="${k.id}" ${k.id === state.f.empR ? 'selected' : ''}>${esc(k.nama)}</option>`).join('')}</select>
-          <input type="month" value="${state.f.bulanR}" title="Filter bulan (kosongkan = semua)" onchange="state.f.bulanR=this.value;VIEWS.restock.list()">
+          <input class="grow" type="search" placeholder="Search employee name…" value="${esc(state.q.restock)}" oninput="state.q.restock=this.value;VIEWS.restock.list()">
+          <select onchange="state.f.empR=this.value;VIEWS.restock.list()"><option value="">All employees</option>${list.map(k => `<option value="${k.id}" ${k.id === state.f.empR ? 'selected' : ''}>${esc(k.nama)}</option>`).join('')}</select>
+          <input type="month" value="${state.f.bulanR}" title="Filter by month (leave empty for all)" onchange="state.f.bulanR=this.value;VIEWS.restock.list()">
           <button class="btn" onclick="VIEWS.restock.csv()">Export CSV</button>
-          <button class="btn pri" onclick="openForm('restock')">+ Catat restock</button>
+          <button class="btn pri" onclick="openForm('restock')">+ Log restock</button>
         </div>
         <div class="grid" id="sum" style="margin-bottom:12px"></div>
         <div class="card tbl" id="rekap" style="margin-bottom:12px"></div>
@@ -593,13 +618,13 @@ const VIEWS = {
     },
     list() {
       const rows = this.rows();
-      const periode = state.f.bulanR ? fmtMonth(state.f.bulanR) : 'semua waktu';
+      const periode = state.f.bulanR ? fmtMonth(state.f.bulanR) : 'all time';
       const total = rows.reduce((s, r) => s + Number(r.jumlah || 0), 0);
       const orang = new Set(rows.map(r => r.petugas).filter(Boolean)).size;
       $('#sum').innerHTML = `
-        <div class="card stat"><div class="label">Total paket RKCK</div><div class="val">${fmtNum(total)}</div><div class="sub">${periode}</div></div>
-        <div class="card stat"><div class="label">Jumlah restock</div><div class="val">${fmtNum(rows.length)}x</div><div class="sub">${periode}</div></div>
-        <div class="card stat"><div class="label">Karyawan yang restock</div><div class="val">${fmtNum(orang)}</div><div class="sub">${periode}</div></div>`;
+        <div class="card stat"><div class="label">Total RKCK packs</div><div class="val">${fmtNum(total)}</div><div class="sub">${periode}</div></div>
+        <div class="card stat"><div class="label">Restocks</div><div class="val">${fmtNum(rows.length)}x</div><div class="sub">${periode}</div></div>
+        <div class="card stat"><div class="label">Employees who restocked</div><div class="val">${fmtNum(orang)}</div><div class="sub">${periode}</div></div>`;
 
       const rek = {};
       rows.forEach(r => {
@@ -608,16 +633,16 @@ const VIEWS = {
         x.total += Number(r.jumlah || 0); x.count++;
       });
       const rr = Object.entries(rek).sort((a, b) => b[1].total - a[1].total);
-      $('#rekap').innerHTML = `<h3>Rekap per karyawan · ${periode}</h3>` + (rr.length ? `<table><thead><tr><th>Karyawan</th><th>Jabatan</th><th class="num">Restock</th><th class="num">Total paket RKCK</th></tr></thead>
-        <tbody>${rr.map(([id, x]) => { const e = emp(id === '-' ? null : id); return `<tr><td>${e ? esc(e.nama) : '(tanpa nama / dihapus)'}</td><td>${esc(e?.jabatan || '-')}</td><td class="num">${x.count}x</td><td class="num"><b>${fmtNum(x.total)}</b></td></tr>`; }).join('')}</tbody></table>` : '<div class="muted">Tidak ada data.</div>');
+      $('#rekap').innerHTML = `<h3>Summary by employee · ${periode}</h3>` + (rr.length ? `<table><thead><tr><th>Employee</th><th>Position</th><th class="num">Restocks</th><th class="num">Total RKCK packs</th></tr></thead>
+        <tbody>${rr.map(([id, x]) => { const e = emp(id === '-' ? null : id); return `<tr><td>${e ? esc(e.nama) : '(unknown / deleted)'}</td><td>${esc(e?.jabatan || '-')}</td><td class="num">${x.count}x</td><td class="num"><b>${fmtNum(x.total)}</b></td></tr>`; }).join('')}</tbody></table>` : '<div class="muted">No data.</div>');
 
-      $('#list').innerHTML = rows.length ? `<h3>Riwayat restock</h3><table><thead><tr><th>Tanggal</th><th>Karyawan</th><th class="num">Paket RKCK</th><th></th></tr></thead>
+      $('#list').innerHTML = rows.length ? `<h3>Restock history</h3><table><thead><tr><th>Date</th><th>Employee</th><th class="num">RKCK packs</th><th></th></tr></thead>
         <tbody>${rows.map(r => `<tr><td>${fmtDate(r.tanggal)}</td><td>${r.petugas ? esc(empName(r.petugas)) : '-'}</td><td class="num"><b>${fmtNum(r.jumlah)}</b></td>
           <td class="act">${actions('restock', r.id)}</td></tr>`).join('')}</tbody></table>
-        <p class="muted foot">${rows.length} catatan ditampilkan</p>` : empty(db.restock.length ? 'Tidak ada yang cocok dengan filter.' : 'Belum ada catatan restock. Klik “+ Catat restock”.');
+        <p class="muted foot">${pl(rows.length, 'record')} shown</p>` : empty(db.restock.length ? 'Nothing matches the filter.' : 'No restocks yet. Click “+ Log restock”.');
     },
     csv() {
-      downloadCSV(`restock-rkck-${today()}.csv`, ['Tanggal', 'Karyawan', 'Jabatan', 'Paket RKCK'],
+      downloadCSV(`restock-rkck-${today()}.csv`, ['Date', 'Employee', 'Position', 'RKCK packs'],
         this.rows().map(r => [r.tanggal, r.petugas ? empName(r.petugas) : '', emp(r.petugas)?.jabatan || '', r.jumlah]));
     }
   },
@@ -628,53 +653,97 @@ const VIEWS = {
       const naik = promoted();
       app.innerHTML = `
         <div class="hall">
-          <div class="hall-h"><span>🏆 Sudah naik ke ${esc(JABATAN_NAIK)}</span><span class="muted" style="font-size:13px;font-weight:400">${naik.length} orang · terbaru di depan</span></div>
+          <div class="hall-h"><span>🏆 Promoted to ${esc(JABATAN_NAIK)}</span><span class="muted" style="font-size:13px;font-weight:400">${pl(naik.length, 'person', 'people')} · most recent first</span></div>
           ${naik.length ? `<div class="hall-grid">${naik.map((k, idx) => `<div class="hall-card${idx < 3 ? ' new' : ''}">
               <div class="hall-name">${esc(k.nama)}</div>
               <div class="hall-meta"><span class="badge ok">${fmtDate(k.tgl_mechanic)}</span><span>${rkck(k.id).total ? fmtNum(rkck(k.id).total) + ' RKCK' : ''}</span></div>
             </div>`).join('')}</div>`
-          : `<div class="muted">${hasCol('tgl_mechanic') || !db.karyawan.length ? 'Belum ada trainee yang naik. Trainee otomatis pindah ke sini saat mencapai ' + fmtNum(TARGET_RKCK) + ' RKCK.' : 'Jalankan SQL terbaru di Supabase supaya tanggal naik tercatat.'}</div>`}
+          : `<div class="muted">${hasCol('tgl_mechanic') || !db.karyawan.length ? 'No promotions yet. Trainees move here automatically when they reach ' + fmtNum(TARGET_RKCK) + ' RKCK.' : 'Run the latest SQL in Supabase so promotion dates are recorded.'}</div>`}
         </div>
         <div class="grid" style="margin-bottom:12px">
-          <div class="card stat"><div class="label">Trainee aktif</div><div class="val">${list.length}</div><div class="sub">jabatan Trainee</div></div>
-          <div class="card stat"><div class="label">Sudah naik ke ${esc(JABATAN_NAIK)}</div><div class="val" style="color:var(--ok)">${naik.length}</div><div class="sub">naik otomatis saat mencapai ${fmtNum(TARGET_RKCK)} RKCK</div></div>
-          <div class="card stat"><div class="label">Hampir sampai (≥ 75%)</div><div class="val">${list.filter(x => x.t.total >= TARGET_RKCK * .75 && x.t.total < TARGET_RKCK).length}</div><div class="sub">kurang dari ${fmtNum(TARGET_RKCK / 4)} RKCK lagi</div></div>
+          <div class="card stat"><div class="label">Active trainees</div><div class="val">${list.length}</div><div class="sub">position: Trainee</div></div>
+          <div class="card stat"><div class="label">Promoted to ${esc(JABATAN_NAIK)}</div><div class="val" style="color:var(--ok)">${naik.length}</div><div class="sub">automatic at ${fmtNum(TARGET_RKCK)} RKCK</div></div>
+          <div class="card stat"><div class="label">Almost there (≥ 75%)</div><div class="val">${list.filter(x => x.t.total >= TARGET_RKCK * .75 && x.t.total < TARGET_RKCK).length}</div><div class="sub">fewer than ${fmtNum(TARGET_RKCK / 4)} RKCK to go</div></div>
         </div>
         <div class="card tbl">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
-            <h3 style="margin:0">Progres menuju ${fmtNum(TARGET_RKCK)} paket RKCK</h3>
+            <h3 style="margin:0">Progress to ${fmtNum(TARGET_RKCK)} RKCK packs</h3>
             <button class="btn sm" onclick="VIEWS.trainee.csv()">Export CSV</button>
           </div>
-          ${list.length ? `<table><thead><tr><th>Nama</th><th class="num">Restock</th><th class="num">Total RKCK</th><th style="min-width:180px">Progres</th><th>Status</th><th></th></tr></thead>
+          ${list.length ? `<table><thead><tr><th>Name</th><th class="num">Restocks</th><th class="num">Total RKCK</th><th style="min-width:180px">Progress</th><th>Status</th><th></th></tr></thead>
           <tbody>${list.map(({ k, t }) => {
             const ok = t.total >= TARGET_RKCK;
             return `<tr>
-              <td><b>${esc(k.nama)}</b><div class="muted" style="font-size:12px">restock terakhir: ${fmtDate(t.last)}</div></td>
+              <td><b>${esc(k.nama)}</b><div class="muted" style="font-size:12px">last restock: ${fmtDate(t.last)}</div></td>
               <td class="num">${t.count}x</td>
               <td class="num"><b>${fmtNum(t.total)}</b> <span class="muted">/ ${fmtNum(TARGET_RKCK)}</span></td>
-              <td>${progressBar(t.total)}<div class="muted" style="font-size:12px;margin-top:4px">${pct(t.total)}%${ok ? '' : ` · kurang ${fmtNum(TARGET_RKCK - t.total)}`}</div></td>
-              <td>${ok ? '<span class="badge ok">Eligible ✓</span>' : '<span class="badge warn">Belum</span>'}</td>
-              <td class="act">${ok ? `<button class="btn sm pri" onclick="promote('${k.id}')">Naikkan ke ${esc(JABATAN_NAIK)}</button>` : `<button class="btn sm" onclick="state.f.empR='${k.id}';state.f.bulanR='';show('restock')">Riwayat</button>`}</td>
+              <td>${progressBar(t.total)}<div class="muted" style="font-size:12px;margin-top:4px">${pct(t.total)}%${ok ? '' : ` · ${fmtNum(TARGET_RKCK - t.total)} to go`}</div></td>
+              <td>${ok ? '<span class="badge ok">Eligible ✓</span>' : '<span class="badge warn">In progress</span>'}</td>
+              <td class="act">${ok ? `<button class="btn sm pri" onclick="promote('${k.id}')">Promote to ${esc(JABATAN_NAIK)}</button>` : `<button class="btn sm" onclick="state.f.empR='${k.id}';state.f.bulanR='';show('restock')">History</button>`}</td>
             </tr>`; }).join('')}</tbody></table>`
-          : empty('Belum ada trainee. Tambahkan karyawan dengan jabatan “Trainee”.')}
+          : empty('No trainees yet. Add employees with the position “Trainee”.')}
         </div>
         </div>`;
     },
     csv() {
-      downloadCSV(`progres-trainee-${today()}.csv`, ['Nama', 'Jabatan', 'Jumlah restock', 'Total paket RKCK', 'Target', 'Progres (%)', 'Status'],
-        db.karyawan.filter(isTrainee).map(k => { const t = rkck(k.id); return [k.nama, k.jabatan, t.count, t.total, TARGET_RKCK, pct(t.total), t.total >= TARGET_RKCK ? 'Eligible' : 'Belum']; }));
+      downloadCSV(`trainee-progress-${today()}.csv`, ['Name', 'Position', 'Restocks', 'Total RKCK packs', 'Target', 'Progress (%)', 'Status'],
+        db.karyawan.filter(isTrainee).map(k => { const t = rkck(k.id); return [k.nama, k.jabatan, t.count, t.total, TARGET_RKCK, pct(t.total), t.total >= TARGET_RKCK ? 'Eligible' : 'In progress']; }));
+    }
+  },
+
+  pemecatan: {
+    render() {
+      app.innerHTML = `${pecatReady ? '' : `<div class="card" style="margin-bottom:12px;border-color:var(--bad)"><b>Terminations is not set up yet.</b><p class="muted" style="margin:6px 0 0">Run the Terminations SQL in Supabase (SQL Editor), then click ↻ Refresh.</p></div>`}
+        <div class="toolbar">
+          <input class="grow" type="search" placeholder="Search name or reason…" value="${esc(state.q.pemecatan)}" oninput="state.q.pemecatan=this.value;VIEWS.pemecatan.list()">
+          <input type="month" value="${state.f.bulanP}" title="Filter by month (leave empty for all)" onchange="state.f.bulanP=this.value;VIEWS.pemecatan.list()">
+          <button class="btn" onclick="VIEWS.pemecatan.csv()">Export CSV</button>
+          <button class="btn pri" onclick="openForm('pemecatan')">+ Log termination</button>
+        </div>
+        <div class="grid" id="sum" style="margin-bottom:12px"></div>
+        <div class="card tbl" id="list"></div>`;
+      this.list();
+    },
+    rows() {
+      const q = state.q.pemecatan.toLowerCase();
+      return db.pemecatan.filter(x =>
+        (!state.f.bulanP || (x.tanggal || '').startsWith(state.f.bulanP)) &&
+        (!q || [empName(x.karyawan_id), x.alasan].join(' ').toLowerCase().includes(q))
+      ).sort((a, b) => (b.tanggal || '').localeCompare(a.tanggal || ''));
+    },
+    list() {
+      const rows = this.rows(), m = thisMonth();
+      const perJab = {};
+      db.pemecatan.forEach(x => { const j = emp(x.karyawan_id)?.jabatan || '-'; perJab[j] = (perJab[j] || 0) + 1; });
+      const topJab = Object.entries(perJab).sort((a, b) => b[1] - a[1])[0];
+      $('#sum').innerHTML = `
+        <div class="card stat"><div class="label">Total terminations</div><div class="val" style="color:var(--bad)">${db.pemecatan.length}</div><div class="sub">all time</div></div>
+        <div class="card stat"><div class="label">This month</div><div class="val">${db.pemecatan.filter(x => (x.tanggal || '').startsWith(m)).length}</div><div class="sub">${fmtMonth(m)}</div></div>
+        <div class="card stat"><div class="label">Most common position</div><div class="val" style="font-size:20px;margin-top:10px">${topJab ? esc(topJab[0]) : '-'}</div><div class="sub">${topJab ? topJab[1] + (topJab[1] === 1 ? ' person' : ' people') : 'no data yet'}</div></div>`;
+      $('#list').innerHTML = rows.length ? `<table><thead><tr><th>Date</th><th>Name</th><th>Position</th><th class="num">Total RKCK</th><th class="num">Absences</th><th>Reason</th><th></th></tr></thead>
+        <tbody>${rows.map(x => `<tr>
+          <td style="white-space:nowrap">${fmtDate(x.tanggal)}</td>
+          <td><b>${esc(empName(x.karyawan_id))}</b></td><td>${esc(emp(x.karyawan_id)?.jabatan || '-')}</td>
+          <td class="num">${fmtNum(rkck(x.karyawan_id).total)}</td><td class="num">${izinCount(x.karyawan_id)}x</td>
+          <td>${esc(x.alasan || '-')}</td><td class="act">${actions('pemecatan', x.id)}</td></tr>`).join('')}</tbody></table>
+        <p class="muted foot">${pl(rows.length, 'record')} shown · employees listed here are automatically set to Inactive</p>`
+        : empty(db.pemecatan.length ? 'Nothing matches the filter.' : 'No terminations yet. Click “+ Log termination”.');
+    },
+    csv() {
+      downloadCSV(`terminations-${today()}.csv`, ['Date', 'Name', 'Position', 'Total RKCK', 'Absences', 'Reason'],
+        this.rows().map(x => [x.tanggal, empName(x.karyawan_id), emp(x.karyawan_id)?.jabatan || '', rkck(x.karyawan_id).total, izinCount(x.karyawan_id), x.alasan]));
     }
   },
 
   izin: {
     render() {
       app.innerHTML = `<div class="toolbar">
-          <input class="grow" type="search" placeholder="Cari nama karyawan / alasan…" value="${esc(state.q.izin)}" oninput="state.q.izin=this.value;VIEWS.izin.list()">
-          <select onchange="state.f.jenis=this.value;VIEWS.izin.list()">${opts(JENIS_IZIN, state.f.jenis, 'Semua jenis')}</select>
-          <select onchange="state.f.statusI=this.value;VIEWS.izin.list()">${opts(STATUS_IZIN, state.f.statusI, 'Semua status')}</select>
-          <input type="month" value="${state.f.bulanI}" title="Filter bulan (kosongkan = semua)" onchange="state.f.bulanI=this.value;VIEWS.izin.list()">
+          <input class="grow" type="search" placeholder="Search employee or reason…" value="${esc(state.q.izin)}" oninput="state.q.izin=this.value;VIEWS.izin.list()">
+          <select onchange="state.f.jenis=this.value;VIEWS.izin.list()">${opts(JENIS_IZIN, state.f.jenis, 'All types')}</select>
+          <select onchange="state.f.statusI=this.value;VIEWS.izin.list()">${opts(STATUS_IZIN, state.f.statusI, 'All statuses')}</select>
+          <input type="month" value="${state.f.bulanI}" title="Filter by month (leave empty for all)" onchange="state.f.bulanI=this.value;VIEWS.izin.list()">
           <button class="btn" onclick="VIEWS.izin.csv()">Export CSV</button>
-          <button class="btn pri" onclick="openForm('izin')">+ Catat izin</button>
+          <button class="btn pri" onclick="openForm('izin')">+ Log absence</button>
         </div>
         <div class="grid" id="sum" style="margin-bottom:12px"></div>
         <div class="card tbl" id="list"></div>
@@ -693,21 +762,21 @@ const VIEWS = {
     },
     list() {
       const rows = this.rows(), [a, b] = this.range();
-      const periode = state.f.bulanI ? fmtMonth(state.f.bulanI) : 'semua waktu';
+      const periode = state.f.bulanI ? fmtMonth(state.f.bulanI) : 'all time';
       const valid = rows.filter(izinValid);
       $('#sum').innerHTML = JENIS_IZIN.map(j => {
         const rr = valid.filter(i => i.jenis === j);
-        return `<div class="card stat"><div class="label">${j}</div><div class="val">${rr.reduce((s, i) => s + clampDays(i, a, b), 0)} <span style="font-size:15px;font-weight:500">hari</span></div><div class="sub">${rr.length} pengajuan · ${periode}</div></div>`;
+        return `<div class="card stat"><div class="label">${L(j)}</div><div class="val">${rr.reduce((s, i) => s + clampDays(i, a, b), 0)} <span style="font-size:15px;font-weight:500">days</span></div><div class="sub">${pl(rr.length, 'request')} · ${periode}</div></div>`;
       }).join('');
 
-      $('#list').innerHTML = rows.length ? `<table><thead><tr><th>Karyawan</th><th>Jenis</th><th>Tanggal</th><th class="num">Hari</th><th>Alasan</th><th>Status</th><th></th></tr></thead>
+      $('#list').innerHTML = rows.length ? `<table><thead><tr><th>Employee</th><th>Type</th><th>Dates</th><th class="num">Days</th><th>Reason</th><th>Status</th><th></th></tr></thead>
         <tbody>${rows.map(i => `<tr>
           <td><b>${esc(empName(i.karyawan_id))}</b><div class="muted" style="font-size:13px">${esc(emp(i.karyawan_id)?.jabatan || '')}</div></td>
-          <td><span class="badge">${esc(i.jenis)}</span></td>
+          <td><span class="badge">${esc(L(i.jenis))}</span></td>
           <td style="white-space:nowrap">${fmtDate(i.mulai)}${i.selesai !== i.mulai ? ' – ' + fmtDate(i.selesai) : ''}</td>
           <td class="num">${days(i.mulai, i.selesai)}</td><td>${esc(i.alasan || '-')}</td><td>${izinBadge(i.status)}</td>
           <td class="act">${actions('izin', i.id)}</td></tr>`).join('')}</tbody></table>
-        <p class="muted foot">${rows.length} pengajuan ditampilkan</p>` : empty(db.izin.length ? 'Tidak ada izin pada periode/filter ini.' : 'Belum ada data izin. Klik “+ Catat izin”.');
+        <p class="muted foot">${pl(rows.length, 'request')} shown</p>` : empty(db.izin.length ? 'No absences for this period or filter.' : 'No absences yet. Click “+ Log absence”.');
 
       const rek = {};
       valid.forEach(i => {
@@ -717,13 +786,13 @@ const VIEWS = {
         r[i.jenis] = (r[i.jenis] || 0) + d; r.total += d;
       });
       const rr = Object.entries(rek).sort((x, y) => y[1].total - x[1].total);
-      $('#rekap').innerHTML = `<h3>Rekap per karyawan · ${periode}</h3>` + (rr.length ? `<table><thead><tr><th>Karyawan</th>${JENIS_IZIN.map(j => `<th class="num">${j}</th>`).join('')}<th class="num">Total hari</th></tr></thead>
+      $('#rekap').innerHTML = `<h3>Summary by employee · ${periode}</h3>` + (rr.length ? `<table><thead><tr><th>Employee</th>${JENIS_IZIN.map(j => `<th class="num">${L(j)}</th>`).join('')}<th class="num">Total days</th></tr></thead>
         <tbody>${rr.map(([id, r]) => `<tr><td>${esc(empName(id === '-' ? null : id))}</td>${JENIS_IZIN.map(j => `<td class="num">${r[j] || 0}</td>`).join('')}<td class="num"><b>${r.total}</b></td></tr>`).join('')}</tbody></table>
-        <p class="muted foot">Pengajuan berstatus Ditolak tidak dihitung.</p>` : '<div class="muted">Tidak ada data.</div>');
+        <p class="muted foot">Rejected requests are not counted.</p>` : '<div class="muted">No data.</div>');
     },
     csv() {
-      downloadCSV(`izin-${state.f.bulanI || 'semua'}.csv`, ['Nama', 'Jabatan', 'Jenis', 'Dari', 'Sampai', 'Jumlah hari', 'Alasan', 'Status'],
-        this.rows().map(i => [empName(i.karyawan_id), emp(i.karyawan_id)?.jabatan || '', i.jenis, i.mulai, i.selesai, days(i.mulai, i.selesai), i.alasan, i.status || 'Menunggu']));
+      downloadCSV(`attendance-${state.f.bulanI || 'all'}.csv`, ['Name', 'Position', 'Type', 'From', 'To', 'Days', 'Reason', 'Status'],
+        this.rows().map(i => [empName(i.karyawan_id), emp(i.karyawan_id)?.jabatan || '', L(i.jenis), i.mulai, i.selesai, days(i.mulai, i.selesai), i.alasan, L(i.status || 'Menunggu')]));
     }
   }
 };
@@ -732,7 +801,7 @@ const VIEWS = {
 if (!SUPABASE_URL || !SUPABASE_KEY) {
   screen('setup');
 } else if (typeof supabase === 'undefined') {
-  $('#setup-msg').textContent = 'Library Supabase gagal dimuat. Cek koneksi internet lalu muat ulang halaman.';
+  $('#setup-msg').textContent = 'Could not load the Supabase library. Check your internet connection and reload the page.';
   screen('setup');
 } else {
   sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
