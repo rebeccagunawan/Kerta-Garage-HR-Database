@@ -213,6 +213,36 @@ const izinValid = i => i.status !== 'Ditolak';
 const hasCol = c => db.karyawan.some(k => c in k);
 const pecat = id => db.pemecatan.filter(x => x.karyawan_id === id).sort((a, b) => b.tanggal.localeCompare(a.tanggal))[0];
 const izinCount = id => db.izin.filter(i => i.karyawan_id === id && izinValid(i)).length;
+function absStats(id, from = '0000-01-01', to = '9999-12-31') {
+  const st = { count: 0, days: 0, by: {}, reasons: [] };
+  db.izin.filter(i => i.karyawan_id === id && izinValid(i) && clampDays(i, from, to) > 0).forEach(i => {
+    const d = clampDays(i, from, to), b = st.by[i.jenis] ||= { count: 0, days: 0 };
+    b.count++; b.days += d; st.count++; st.days += d;
+    if (i.alasan && !st.reasons.includes(i.alasan)) st.reasons.push(i.alasan);
+  });
+  return st;
+}
+const absBreakdown = st => JENIS_IZIN.filter(j => st.by[j]).map(j => `${L(j)} ${st.by[j].count}x (${pl(st.by[j].days, 'day')})`).join(' · ');
+
+function showAbsences(id) {
+  const k = emp(id); const st = absStats(id);
+  const list = db.izin.filter(i => i.karyawan_id === id).sort((a, b) => (b.mulai || '').localeCompare(a.mulai || ''));
+  dlg.oncancel = null;
+  dlg.innerHTML = `<div class="dlg-h">${esc(k ? k.nama : '(deleted)')} · absence history</div>
+    <div class="dlg-b">
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(110px,1fr))">
+        <div class="card stat" style="padding:12px"><div class="label">Total</div><div class="val" style="font-size:22px">${st.count}x</div><div class="sub">${pl(st.days, 'day')}</div></div>
+        ${JENIS_IZIN.filter(j => st.by[j]).map(j => `<div class="card stat" style="padding:12px"><div class="label">${L(j)}</div><div class="val" style="font-size:22px">${st.by[j].count}x</div><div class="sub">${pl(st.by[j].days, 'day')}</div></div>`).join('')}
+      </div>
+      ${list.length ? `<table><thead><tr><th>Type</th><th>Dates</th><th class="num">Days</th><th>Reason</th><th>Status</th></tr></thead><tbody>
+        ${list.map(i => `<tr><td><span class="badge">${esc(L(i.jenis))}</span></td><td style="white-space:nowrap">${fmtDate(i.mulai)}${i.selesai !== i.mulai ? ' – ' + fmtDate(i.selesai) : ''}</td><td class="num">${days(i.mulai, i.selesai)}</td><td>${esc(i.alasan || '-')}</td><td>${izinBadge(i.status)}</td></tr>`).join('')}
+      </tbody></table><p class="muted foot">Rejected requests are not counted in the totals.</p>` : '<div class="muted">No absences recorded.</div>'}
+    </div>
+    <div class="dlg-f"><button class="btn pri" onclick="dlg.close()">Close</button></div>`;
+  dlg.style.width = 'min(760px,96vw)';
+  dlg.addEventListener('close', () => { dlg.style.width = ''; }, { once: true });
+  dlg.showModal();
+}
 const promoted = () => db.karyawan.filter(k => k.tgl_mechanic).sort((a, b) => b.tgl_mechanic.localeCompare(a.tgl_mechanic));
 const isTrainee = k => JABATAN_TRAINEE.test(k.jabatan || '') && k.status !== 'Nonaktif';
 function rkck(id) {
@@ -502,7 +532,7 @@ async function promote(id) {
 const state = {
   tab: 'dashboard',
   q: { karyawan: '', restock: '', izin: '', pemecatan: '' },
-  f: { bulanP: '', jabatan: '', status: '', empR: '', bulanR: '', bulanI: thisMonth(), jenis: '', statusI: '' }
+  f: { bulanP: '', jabatan: '', status: '', empR: '', bulanR: '', bulanI: '', jenis: '', statusI: '' }
 };
 
 function show(tab) {
@@ -583,13 +613,13 @@ const VIEWS = {
           <td>${fmtDate(k.tgl_masuk)}</td><td>${esc(k.hp || '-')}</td>
           <td>${pecat(k.id) ? `<span class="badge bad" title="Terminated ${fmtDate(pecat(k.id).tanggal)}">Terminated</span>` : `<span class="badge ${k.status === 'Nonaktif' ? 'bad' : 'ok'}">${esc(L(k.status || 'Aktif'))}</span>`}</td>
           <td class="num">${fmtNum(rkck(k.id).total)}</td>
-          <td class="num"><b>${izinCount(k.id)}x</b><div class="muted" style="font-size:12px">${pl(izinDaysYear(k.id, y), 'day')} in ${y}</div></td><td class="act">${actions('karyawan', k.id)}</td></tr>`).join('')}</tbody></table>
+          <td class="num">${(st => st.count ? `<button class="link" style="font-weight:700" onclick="showAbsences('${k.id}')">${st.count}x · ${pl(st.days, 'day')}</button><div class="muted" style="font-size:12px">${absBreakdown(st)}</div>` : '<span class="muted">-</span>')(absStats(k.id))}</td><td class="act">${actions('karyawan', k.id)}</td></tr>`).join('')}</tbody></table>
         <p class="muted foot">${pl(rows.length, 'employee')} shown</p>` : empty(db.karyawan.length ? 'Nothing matches the filter.' : 'No employees yet. Click “+ Add employee”.');
     },
     csv() {
       const y = today().slice(0, 4);
-      downloadCSV(`employees-${today()}.csv`, ['Name', 'Position', 'Start date', 'Phone', 'Status', 'Total RKCK', 'Absences (times)', `Absence days ${y}`],
-        this.rows().map(k => [k.nama, k.jabatan, k.tgl_masuk, k.hp, pecat(k.id) ? 'Terminated' : L(k.status || 'Aktif'), rkck(k.id).total, izinCount(k.id), izinDaysYear(k.id, y)]));
+      downloadCSV(`employees-${today()}.csv`, ['Name', 'Position', 'Start date', 'Phone', 'Status', 'Total RKCK', 'Absences (times)', 'Absence days (total)', 'Breakdown', 'Reasons'],
+        this.rows().map(k => [k.nama, k.jabatan, k.tgl_masuk, k.hp, pecat(k.id) ? 'Terminated' : L(k.status || 'Aktif'), rkck(k.id).total, ...(st => [st.count, st.days, absBreakdown(st), st.reasons.join(' | ')])(absStats(k.id))]));
     }
   },
 
@@ -778,17 +808,16 @@ const VIEWS = {
           <td class="act">${actions('izin', i.id)}</td></tr>`).join('')}</tbody></table>
         <p class="muted foot">${pl(rows.length, 'request')} shown</p>` : empty(db.izin.length ? 'No absences for this period or filter.' : 'No absences yet. Click “+ Log absence”.');
 
-      const rek = {};
-      valid.forEach(i => {
-        const key = i.karyawan_id || '-';
-        const r = rek[key] ||= { total: 0 };
-        const d = clampDays(i, a, b);
-        r[i.jenis] = (r[i.jenis] || 0) + d; r.total += d;
-      });
-      const rr = Object.entries(rek).sort((x, y) => y[1].total - x[1].total);
-      $('#rekap').innerHTML = `<h3>Summary by employee · ${periode}</h3>` + (rr.length ? `<table><thead><tr><th>Employee</th>${JENIS_IZIN.map(j => `<th class="num">${L(j)}</th>`).join('')}<th class="num">Total days</th></tr></thead>
-        <tbody>${rr.map(([id, r]) => `<tr><td>${esc(empName(id === '-' ? null : id))}</td>${JENIS_IZIN.map(j => `<td class="num">${r[j] || 0}</td>`).join('')}<td class="num"><b>${r.total}</b></td></tr>`).join('')}</tbody></table>
-        <p class="muted foot">Rejected requests are not counted.</p>` : '<div class="muted">No data.</div>');
+      const ids = [...new Set(valid.map(i => i.karyawan_id || '-'))];
+      const rr = ids.map(id => [id, absStats(id === '-' ? null : id, a, b)]).sort((x, y) => y[1].count - x[1].count || y[1].days - x[1].days);
+      const cell = c => c ? `<b>${c.count}x</b><div class="muted" style="font-size:12px">${pl(c.days, 'day')}</div>` : '<span class="muted">-</span>';
+      $('#rekap').innerHTML = `<h3>Summary by employee · ${periode}</h3>` + (rr.length ? `<table><thead><tr><th>Employee</th>${JENIS_IZIN.map(j => `<th class="num">${L(j)}</th>`).join('')}<th class="num">Total</th><th>Reasons</th><th></th></tr></thead>
+        <tbody>${rr.map(([id, st]) => `<tr><td><b>${esc(empName(id === '-' ? null : id))}</b><div class="muted" style="font-size:12px">${esc(emp(id)?.jabatan || '')}</div></td>
+          ${JENIS_IZIN.map(j => `<td class="num">${cell(st.by[j])}</td>`).join('')}
+          <td class="num">${cell(st)}</td>
+          <td style="max-width:280px">${esc(st.reasons.slice(0, 3).join(' · ') || '-')}${st.reasons.length > 3 ? ` <span class="muted">+${st.reasons.length - 3} more</span>` : ''}</td>
+          <td class="act">${id !== '-' ? `<button class="btn sm" onclick="showAbsences('${id}')">Details</button>` : ''}</td></tr>`).join('')}</tbody></table>
+        <p class="muted foot">Sorted by number of absences · rejected requests are not counted.</p>` : '<div class="muted">No data.</div>');
     },
     csv() {
       downloadCSV(`attendance-${state.f.bulanI || 'all'}.csv`, ['Name', 'Position', 'Type', 'From', 'To', 'Days', 'Reason', 'Status'],
