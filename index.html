@@ -134,6 +134,7 @@ code{background:#2a2823;padding:1px 5px;border-radius:4px;font-size:13px}
         <button data-tab="izin" onclick="show('izin')">Attendance</button>
         <button data-tab="trainee" onclick="show('trainee')">Trainee Progress</button>
         <button data-tab="duty" onclick="show('duty')">Duty Hours</button>
+        <button data-tab="billing" onclick="show('billing')">Billing</button>
         <button data-tab="sp" onclick="show('sp')">Warnings (SP)</button>
         <button data-tab="pemecatan" onclick="show('pemecatan')">Terminations</button>
       </nav>
@@ -182,6 +183,8 @@ const jabOrder = j => { const i = JABATAN.indexOf(j); return i < 0 ? 99 : i; };
 const TARGET_RKCK = 800;              // jumlah paket RKCK
 
 /* Attendance policy (ubah angka di sini kalau aturan HR berubah) */
+/* Billing jaminan kunci trainee */
+const BILLING = { amount: 500000, months: 3 };
 const POLICY = { windowDays: 30, maxAbsences: 2, maxAbsenceDays: 14, spDays: 60, dutyHours: 14, dutyPerAbsenceDay: 2, dutyRoles: ['Trainee', 'Mechanic'] };   // SOP: target applies to trainees & mechanics
 // SP2 = turun satu tingkat jabatan
 const DEMOTE = { 'Mechanic': 'Trainee', 'Human Resource Manager': 'Mechanic', 'Logistic Manager': 'Mechanic',
@@ -193,8 +196,8 @@ const JABATAN_NAIK = 'Mechanic';      // jabatan baru setelah naik
 const $ = s => document.querySelector(s);
 const app = $('#app');
 const dlg = $('#dlg');
-let db = { karyawan: [], restock: [], izin: [], pemecatan: [], sp: [], duty: [] };
-let pecatReady = true, spReady = true, dutyReady = true;
+let db = { karyawan: [], restock: [], izin: [], pemecatan: [], sp: [], duty: [], billing: [] };
+let pecatReady = true, spReady = true, dutyReady = true, billReady = true;
 let sb = null, currentUser = null, lastLoad = 0;
 const authHashType = new URLSearchParams(location.hash.slice(1)).get('type');
 
@@ -234,6 +237,19 @@ function dutyWeek(k, mon) {
   return { hours: Math.round(min / 6) / 10, target, req, sessions: rows.length, auto: rows.filter(d => d.status && d.status !== 'Selesai').length };
 }
 const dutyWeekHasData = mon => db.duty.some(d => d.tanggal >= mon && d.tanggal <= addDays(mon, 6));
+/* ---------- Billing ---------- */
+const addMonths = (d, n) => { const x = new Date(d + 'T00:00:00'), day = x.getDate(); x.setMonth(x.getMonth() + n); if (x.getDate() < day) x.setDate(0); return new Date(x - x.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+const money = n => '$' + Number(n || 0).toLocaleString('en-US');
+function billState(b) {
+  const end = addMonths(b.tanggal, BILLING.months), k = emp(b.karyawan_id), t = today();
+  if (b.status === 'Cancelled') return { key: 'released', end };
+  if (b.status === 'Force paid') return { key: 'paid', end };
+  const left = k && (k.status === 'Nonaktif' || pecat(k.id));
+  const leftOn = pecat(k?.id)?.tanggal || null;
+  if (left && (!leftOn || leftOn < end)) return { key: 'force', end, leftOn };
+  if (t >= end) return { key: 'done', end };
+  return { key: 'active', end, daysLeft: days(t, end) - 1 };
+}
 const spActive = id => db.sp.filter(x => x.karyawan_id === id && x.berlaku_sampai >= today()).sort((a, b) => b.level - a.level || b.tanggal.localeCompare(a.tanggal))[0];
 const spBadge = x => x ? `<span class="badge ${x.level >= 2 ? 'bad' : 'warn'}" title="Active until ${fmtDate(x.berlaku_sampai)}">SP${x.level}</span>` : '';
 function attention(k) {
@@ -328,7 +344,7 @@ function screen(name) {
 }
 
 /* ---------- Database ---------- */
-const ORDER = { karyawan: 'nama', restock: 'tanggal', izin: 'mulai', pemecatan: 'tanggal', sp: 'tanggal', duty: 'tanggal' };
+const ORDER = { karyawan: 'nama', restock: 'tanggal', izin: 'mulai', pemecatan: 'tanggal', sp: 'tanggal', duty: 'tanggal', billing: 'tanggal' };
 
 async function fetchAll(table) {
   const out = [], size = 1000;
@@ -346,13 +362,14 @@ async function fetchAll(table) {
 
 async function refresh(manual) {
   try {
-    const [karyawan, restock, izin, pemecatan, sp, duty] = await Promise.all([
+    const [karyawan, restock, izin, pemecatan, sp, duty, billing] = await Promise.all([
       fetchAll('karyawan'), fetchAll('restock'), fetchAll('izin'),
       fetchAll('pemecatan').then(r => { pecatReady = true; return r; }).catch(() => { pecatReady = false; return []; }),
       fetchAll('sp').then(r => { spReady = true; return r; }).catch(() => { spReady = false; return []; }),
-      fetchAll('duty').then(r => { dutyReady = true; return r; }).catch(() => { dutyReady = false; return []; })
+      fetchAll('duty').then(r => { dutyReady = true; return r; }).catch(() => { dutyReady = false; return []; }),
+      fetchAll('billing').then(r => { billReady = true; return r; }).catch(() => { billReady = false; return []; })
     ]);
-    db = { karyawan, restock, izin, pemecatan, sp, duty };
+    db = { karyawan, restock, izin, pemecatan, sp, duty, billing };
     lastLoad = Date.now();
     VIEWS[state.tab].render();
     if (manual) toast('Latest data loaded');
@@ -427,7 +444,7 @@ let needPassword = authHashType === 'invite' || authHashType === 'recovery';
 function handleSession(session) {
   const user = session?.user || null;
   if (!user) {
-    currentUser = null; db = { karyawan: [], restock: [], izin: [], pemecatan: [], sp: [], duty: [] };
+    currentUser = null; db = { karyawan: [], restock: [], izin: [], pemecatan: [], sp: [], duty: [], billing: [] };
     screen('auth'); return;
   }
   if (currentUser?.id === user.id) return; // token refresh, dll.
@@ -453,6 +470,12 @@ const SCHEMA = {
     { k: 'tanggal', l: 'Restock date', t: 'date', req: 1, def: today },
     { k: 'jumlah', l: 'RKCK packs (Repair Kit + Cleaning Kit)', t: 'number', req: 1 },
     { k: 'petugas', l: 'Restocked by', t: 'emp', req: 1 } ] },
+  billing: { title: 'Trainee key billing', fields: [
+    { k: 'karyawan_id', l: 'Employee', t: 'emp', req: 1 },
+    { k: 'tanggal', l: 'Billing date (trainee key received)', t: 'date', req: 1, def: today },
+    { k: 'jumlah', l: 'Amount ($)', t: 'number', req: 1, def: () => BILLING.amount },
+    { k: 'status', l: 'Status', t: 'sel2', opt: [['Billed', 'Billed · in commitment'], ['Cancelled', 'Refunded · passed probation'], ['Force paid', 'Force paid']], def: 'Billed' },
+    { k: 'catatan', l: 'Notes', t: 'textarea' } ] },
   sp: { title: 'Warning letter (SP)', fields: [
     { k: 'karyawan_id', l: 'Employee', t: 'emp', req: 1 },
     { k: 'level', l: 'Level', t: 'sel2', opt: [['1', 'SP1 · warning'], ['2', 'SP2 · demotion'], ['3', 'SP3 · termination']], req: 1 },
@@ -478,6 +501,7 @@ function uniqOpts(field) {
 function openForm(type, id) {
   const sc = SCHEMA[type];
   const rec = id ? db[type].find(r => r.id === id) : null;
+  if (type === 'billing' && !billReady) { alert('Run the Billing SQL in Supabase first.'); return; }
   if (type === 'sp' && !spReady) { alert('Run the Warnings (SP) SQL in Supabase first.'); return; }
   if (type === 'pemecatan' && !pecatReady) { alert('Run the Terminations SQL in Supabase first.'); return; }
   if (type !== 'karyawan' && !db.karyawan.length) { alert('Add an employee first.'); return; }
@@ -515,6 +539,7 @@ function openForm(type, id) {
     for (const k in data) { data[k] = String(data[k]).trim(); if (data[k] === '') data[k] = null; }
     if (type === 'izin' && data.selesai < data.mulai) { alert('The end date cannot be before the start date.'); return; }
     if (type === 'restock') { data.jumlah = Number(data.jumlah); data.kit = KIT; }
+    if (type === 'billing') data.jumlah = Number(data.jumlah);
 
     const btn = e.target.querySelector('button[type=submit]');
     btn.disabled = true; btn.textContent = 'Saving…';
@@ -576,6 +601,8 @@ async function del(type, id) {
   if (type === 'karyawan') {
     const n = db.izin.filter(i => i.karyawan_id === id).length;
     if (!confirm('Delete this employee?' + (n ? `\n(Their ${n} attendance records will be kept.)` : '') + '\n\nTip: if someone resigns, set their status to Inactive instead.')) return;
+  } else if (type === 'billing') {
+    if (!confirm('Delete this billing record?')) return;
   } else if (type === 'sp') {
     if (!confirm('Delete this warning letter?\nNote: a demotion or termination it caused is NOT undone automatically. Fix the position or delete the termination manually if needed.')) return;
   } else if (type === 'pemecatan') {
@@ -607,6 +634,15 @@ async function promote(id) {
   const { data, error } = await sb.from('karyawan').update(upd).eq('id', id).select().single();
   if (error) { alert('Failed: ' + error.message); return; }
   Object.assign(k, data); VIEWS[state.tab].render(); celebrate(k);
+}
+
+async function billSet(id, status) {
+  const b = db.billing.find(x => x.id === id); if (!b) return;
+  const msg = status === 'Force paid' ? `Mark ${empName(b.karyawan_id)}'s ${money(b.jumlah)} bill as force paid?` : `Mark ${money(b.jumlah)} as refunded to ${empName(b.karyawan_id)} (passed probation)?`;
+  if (!confirm(msg)) return;
+  const { data, error } = await sb.from('billing').update({ status }).eq('id', id).select().single();
+  if (error) { alert('Could not save: ' + error.message); return; }
+  Object.assign(b, data); VIEWS[state.tab].render(); toast(status === 'Force paid' ? 'Marked as force paid' : 'Marked as refunded');
 }
 
 /* ---------- Import attendance CSV ---------- */
@@ -749,8 +785,8 @@ function linkCode(kode, nama) {
 /* ---------- Tampilan ---------- */
 const state = {
   tab: 'dashboard',
-  q: { karyawan: '', restock: '', izin: '', pemecatan: '', sp: '', duty: '' },
-  f: { week: '', dutyShow: 'all', spShow: 'active', bulanP: '', jabatan: '', status: '', empR: '', bulanR: '', bulanI: '', jenis: '', statusI: '' }
+  q: { karyawan: '', restock: '', izin: '', pemecatan: '', sp: '', duty: '', billing: '' },
+  f: { billShow: 'open', week: '', dutyShow: 'all', spShow: 'active', bulanP: '', jabatan: '', status: '', empR: '', bulanR: '', bulanI: '', jenis: '', statusI: '' }
 };
 
 function show(tab) {
@@ -797,6 +833,9 @@ const VIEWS = {
             : '<div class="muted">Nobody is over the limits 👍</div>'}
             <p class="muted foot">Flagged when, in the last ${POLICY.windowDays} days: more than ${POLICY.maxAbsences} absences, more than ${POLICY.maxAbsenceDays} days absent, or any no-notice absence (leave is not counted), when last week's duty was below target, or when an SP is active.</p>
           </div>`; })()}
+        ${(() => { const f = db.billing.filter(b => billState(b).key === 'force'), d = db.billing.filter(b => billState(b).key === 'done');
+          return f.length || d.length ? `<div class="card" style="margin-top:12px;cursor:pointer" onclick="show('billing')"><h3 style="margin:0">💰 Billing</h3>
+            <div class="muted" style="margin-top:6px">${f.length ? `<span class="badge bad">${pl(f.length, 'force pay', 'force pays')} due</span> ` : ''}${d.length ? `<span class="badge ok">${pl(d.length, 'refund')} due</span>` : ''} · open Billing →</div></div>` : ''; })()}
         <div class="grid2">
           <div class="card"><h3>Absent today (${absen.length})</h3>
             ${absen.length ? `<table><tbody>${absen.map(i => `<tr><td><b>${esc(empName(i.karyawan_id))}</b><div class="muted" style="font-size:13px">${esc(emp(i.karyawan_id)?.jabatan || '')}</div></td><td><span class="badge">${esc(L(i.jenis))}</span></td><td class="muted" style="font-size:13px">until ${fmtDate(i.selesai)}</td></tr>`).join('')}</tbody></table>` : '<div class="muted">Everyone is in 👍</div>'}
@@ -945,6 +984,60 @@ const VIEWS = {
     csv() {
       downloadCSV(`trainee-progress-${today()}.csv`, ['Name', 'Position', 'Restocks', 'Total RKCK packs', 'Target', 'Progress (%)', 'Status'],
         db.karyawan.filter(isTrainee).map(k => { const t = rkck(k.id); return [k.nama, k.jabatan, t.count, t.total, TARGET_RKCK, pct(t.total), t.total >= TARGET_RKCK ? 'Eligible' : 'In progress']; }));
+    }
+  },
+
+  billing: {
+    render() {
+      app.innerHTML = `${billReady ? '' : `<div class="card" style="margin-bottom:12px;border-color:var(--bad)"><b>Billing is not set up yet.</b><p class="muted" style="margin:6px 0 0">Run the Billing SQL in Supabase (SQL Editor), then click ↻ Refresh.</p></div>`}
+        <div class="toolbar">
+          <input class="grow" type="search" placeholder="Search name or notes…" value="${esc(state.q.billing)}" oninput="state.q.billing=this.value;VIEWS.billing.list()">
+          <select onchange="state.f.billShow=this.value;VIEWS.billing.list()">${[['open', 'Needs action / in commitment'], ['all', 'All records']].map(([v, l]) => `<option value="${v}" ${state.f.billShow === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+          <button class="btn" onclick="VIEWS.billing.csv()">Export CSV</button>
+          <button class="btn pri" onclick="openForm('billing')">+ Add billing</button>
+        </div>
+        <div class="grid" id="sum" style="margin-bottom:12px"></div>
+        <div class="card tbl" id="list"></div>
+        <div class="card" style="margin-top:12px"><h3>Rule</h3>
+          <p class="muted" style="margin:0">Trainees are billed <b style="color:var(--text)">${money(BILLING.amount)}</b> when they receive the trainee key. The commitment lasts <b style="color:var(--text)">${BILLING.months} months</b>.
+          If they break the rules, disappear, or leave before it ends, management may <b style="color:var(--text)">force pay</b> it. Trainees who pass the ${BILLING.months}-month probation get the money <b style="color:var(--text)">refunded</b>.</p>
+        </div>`;
+      this.list();
+    },
+    rows() {
+      const q = state.q.billing.toLowerCase();
+      return db.billing.map(b => ({ b, st: billState(b) })).filter(({ b, st }) =>
+        (state.f.billShow === 'all' || ['force', 'done', 'active'].includes(st.key)) &&
+        (!q || [empName(b.karyawan_id), b.catatan].join(' ').toLowerCase().includes(q))
+      ).sort((x, y) => ({ force: 0, done: 1, active: 2, paid: 3, released: 4 }[x.st.key] - { force: 0, done: 1, active: 2, paid: 3, released: 4 }[y.st.key]) || x.st.end.localeCompare(y.st.end));
+    },
+    list() {
+      const all = db.billing.map(b => ({ b, st: billState(b) })), cnt = key => all.filter(x => x.st.key === key);
+      const act = cnt('active'), force = cnt('force'), done = cnt('done'), paid = cnt('paid');
+      $('#sum').innerHTML = `
+        <div class="card stat"><div class="label">In commitment</div><div class="val">${act.length}</div><div class="sub">${money(act.reduce((s, x) => s + Number(x.b.jumlah || 0), 0))} held as guarantee</div></div>
+        <div class="card stat"><div class="label">Force pay due</div><div class="val" style="color:${force.length ? 'var(--bad)' : 'var(--text)'}">${force.length}</div><div class="sub">left before ${BILLING.months} months</div></div>
+        <div class="card stat"><div class="label">Refund due</div><div class="val" style="color:${done.length ? 'var(--ok)' : 'var(--text)'}">${done.length}</div><div class="sub">passed probation · ${money(done.reduce((s, x) => s + Number(x.b.jumlah || 0), 0))}</div></div>
+        <div class="card stat"><div class="label">Force paid so far</div><div class="val">${money(paid.reduce((s, x) => s + Number(x.b.jumlah || 0), 0))}</div><div class="sub">${pl(paid.length, 'person', 'people')}</div></div>`;
+      const rows = this.rows();
+      const badge = st => ({ active: `<span class="badge warn">In commitment</span><div class="muted" style="font-size:12px">${pl(st.daysLeft, 'day')} left</div>`,
+        force: `<span class="badge bad">Force pay due</span><div class="muted" style="font-size:12px">left ${st.leftOn ? fmtDate(st.leftOn) : 'early'}</div>`,
+        done: '<span class="badge ok">Refund due</span>', paid: '<span class="badge bad">Force paid</span>', released: '<span class="badge">Refunded</span>' }[st.key]);
+      const quick = (b, st) => st.key === 'force' ? `<button class="btn sm pri" onclick="billSet('${b.id}','Force paid')">Mark force paid</button> `
+        : st.key === 'done' ? `<button class="btn sm pri" onclick="billSet('${b.id}','Cancelled')">Mark refunded</button> ` : '';
+      $('#list').innerHTML = rows.length ? `<table><thead><tr><th>Name</th><th>Billed on</th><th class="num">Amount</th><th>Commitment ends</th><th>Status</th><th>Notes</th><th></th></tr></thead>
+        <tbody>${rows.map(({ b, st }) => `<tr>
+          <td><b>${esc(empName(b.karyawan_id))}</b><div class="muted" style="font-size:12px">${esc(emp(b.karyawan_id)?.jabatan || '')}${emp(b.karyawan_id)?.status === 'Nonaktif' ? ' · Inactive' : ''}</div></td>
+          <td style="white-space:nowrap">${fmtDate(b.tanggal)}</td><td class="num"><b>${money(b.jumlah)}</b></td>
+          <td style="white-space:nowrap">${fmtDate(st.end)}</td><td>${badge(st)}</td><td>${esc(b.catatan || '-')}</td>
+          <td class="act">${quick(b, st)}${actions('billing', b.id)}</td></tr>`).join('')}</tbody></table>
+        <p class="muted foot">${pl(rows.length, 'record')} shown</p>`
+        : empty(db.billing.length ? 'Nothing needs action right now. Choose “All records” to see history.' : 'No billing yet. Click “+ Add billing” when a trainee receives their key.');
+    },
+    csv() {
+      downloadCSV(`billing-${today()}.csv`, ['Name', 'Position', 'Billed on', 'Amount', 'Commitment ends', 'Status', 'Notes'],
+        this.rows().map(({ b, st }) => [empName(b.karyawan_id), emp(b.karyawan_id)?.jabatan || '', b.tanggal, b.jumlah, st.end,
+          { active: 'In commitment', force: 'Force pay due', done: 'Refund due', paid: 'Force paid', released: 'Refunded' }[st.key], b.catatan]));
     }
   },
 
