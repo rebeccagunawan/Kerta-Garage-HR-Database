@@ -372,6 +372,7 @@ async function refresh(manual) {
     db = { karyawan, restock, izin, pemecatan, sp, duty, billing };
     lastLoad = Date.now();
     VIEWS[state.tab].render();
+    if (!refundNoticeShown && !dlg.open) refundNotice();
     if (manual) toast('Latest data loaded');
   } catch (e) {
     console.error(e);
@@ -634,6 +635,32 @@ async function promote(id) {
   const { data, error } = await sb.from('karyawan').update(upd).eq('id', id).select().single();
   if (error) { alert('Failed: ' + error.message); return; }
   Object.assign(k, data); VIEWS[state.tab].render(); celebrate(k);
+}
+
+/* Pop-up announcement when a trainee passes probation (once per visit) */
+let refundNoticeShown = false;
+function refundNotice() {
+  const due = db.billing.filter(b => billState(b).key === 'done');
+  if (!due.length) return;
+  refundNoticeShown = true;
+  const names = due.map(b => empName(b.karyawan_id));
+  const msg = `🎉 **SELAMAT!**\n${names.map(n => `**${n}**`).join(', ')} telah **lulus masa probation 3 bulan** di Kerta Garage!\nDana jaminan sebesar **${money(BILLING.amount)}** akan segera **dikembalikan**. Terima kasih atas komitmennya 🙏\n\n🔥 **KERTA ON TOP** 🔥`;
+  dlg.oncancel = null;
+  dlg.innerHTML = `<div style="text-align:center;padding:24px 24px 8px">
+      <div style="font-size:48px;line-height:1">💰</div>
+      <h2 style="margin:12px 0 4px;color:var(--pri-2);font-size:21px">${pl(due.length, 'trainee')} passed probation!</h2>
+      <p class="muted" style="margin:0">Their guarantee should be refunded.</p></div>
+    <div class="dlg-b">
+      <table><tbody>${due.map(b => `<tr><td><b>${esc(empName(b.karyawan_id))}</b><div class="muted" style="font-size:12px">billed ${fmtDate(b.tanggal)} · probation ended ${fmtDate(billState(b).end)}</div></td><td class="num"><b>${money(b.jumlah)}</b></td></tr>`).join('')}</tbody></table>
+      <label>Announcement for Discord<textarea id="annTxt" readonly style="min-height:120px">${esc(msg)}</textarea></label>
+    </div>
+    <div class="dlg-f"><button class="btn" onclick="dlg.close()">Later</button><button class="btn" id="annCopy">Copy announcement</button><button class="btn pri" onclick="dlg.close();show('billing')">Open Billing</button></div>`;
+  $('#annCopy').onclick = async () => {
+    const t = $('#annTxt'); let ok = false;
+    try { await navigator.clipboard.writeText(t.value); ok = true; } catch (e) { t.select(); try { ok = document.execCommand('copy'); } catch (e2) {} }
+    toast(ok ? 'Announcement copied' : 'Select the text and copy it manually');
+  };
+  dlg.showModal();
 }
 
 async function billSet(id, status) {
